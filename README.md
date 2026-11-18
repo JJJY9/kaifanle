@@ -22,7 +22,7 @@
 > **云函数部署提示**：如果「上传并部署」报
 > `getCloudAPISignedHeader failed: {"base_resp":{"ret":1000,"errmsg":"system error."}}`，
 > 这是微信侧签名服务异常，与代码和配额无关。可以稍后重试，或在云开发控制台重新上传
-> `cloudfunctions/api`（云端安装依赖）。部署后用 `node scripts/cloud-call.js getBusiness` 验证。
+> `cloudfunctions/api`（云端安装依赖）。部署后用 `node tests/e2e/cloud-call.js getBusiness` 验证。
 
 ## 快速开始
 
@@ -57,7 +57,7 @@
 
 ```bash
 cli auto --project "D:\Code\cook" --auto-port 9420
-node scripts/init-cloud-db.js ws://127.0.0.1:9420
+node tests/e2e/init-cloud-db.js ws://127.0.0.1:9420
 ```
 
 端口以 `cli auto` 的实际输出为准（被占用时会顺延，例如 9421）。
@@ -200,7 +200,7 @@ node scripts/init-cloud-db.js ws://127.0.0.1:9420
 
 ```bash
 node scripts/check-project.js
-node scripts/smoke-cloud.js
+node tests/e2e/smoke-cloud.js
 npx -p typescript tsc --noEmit
 ```
 

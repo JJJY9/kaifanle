@@ -24,6 +24,6 @@ jobs:
       - name: Project structure check
         run: node scripts/check-project.js
       - name: Cloud function smoke test
-        run: node scripts/smoke-cloud.js
+        run: node tests/e2e/smoke-cloud.js
       - name: TypeScript typecheck
         run: npx tsc --noEmit

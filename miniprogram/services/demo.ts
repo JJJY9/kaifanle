@@ -575,7 +575,7 @@ function loadCoupons(): Coupon[] {
       title: '奶茶券',
       note: '三天内用掉，过期作废',
       status: 'unused',
-      owner: 'mock-openid',
+      owner: 'demo-openid',
       createdAt: now - 20 * 60 * 60 * 1000,
       claimedAt: now - 20 * 60 * 60 * 1000,
       usedAt: 0,
@@ -1253,12 +1253,12 @@ export async function getOrder(id: string): Promise<Order | null> {
   if (Number(order.customerUnread)) {
     order.customerUnread = 0
   }
-  // mock 单机同时扮演双方，打开即视为双方已读，方便演示已读回执
+  // 演示单机同时扮演双方，打开即视为双方已读，方便演示已读回执
   const now = Date.now()
   order.adminReadAt = now
   order.customerReadAt = now
   saveOrders()
-  // mock 里留言统一以顾客身份发出，回执按顾客视角展示
+  // 演示里留言统一以顾客身份发出，回执按顾客视角展示
   return { ...order, viewerRole: 'customer' }
 }
 
@@ -1715,7 +1715,7 @@ export async function updateOrderStatus(
 export async function getMe(): Promise<MeInfo> {
   await delay(40)
   return {
-    openid: 'mock-openid',
+    openid: 'demo-openid',
     isAdmin: true,
     initialized: true
   }
@@ -2895,7 +2895,7 @@ export async function getMyExpiringCoupons(): Promise<{ count: number }> {
   const soon = now + 3 * 24 * 60 * 60 * 1000
   const count = loadCoupons().filter(
     coupon =>
-      coupon.owner === 'mock-openid' &&
+      coupon.owner === 'demo-openid' &&
       coupon.status === 'unused' &&
       Number(coupon.expiresAt || 0) >= now &&
       Number(coupon.expiresAt || 0) <= soon
@@ -2915,10 +2915,10 @@ export async function claimCoupon(id: string): Promise<Coupon> {
   if (coupon.expiresAt && coupon.expiresAt < Date.now()) {
     throw new Error('这张券过期了')
   }
-  if (coupon.owner && coupon.owner !== 'mock-openid') {
+  if (coupon.owner && coupon.owner !== 'demo-openid') {
     throw new Error('这张券已经被领走了')
   }
-  coupon.owner = 'mock-openid'
+  coupon.owner = 'demo-openid'
   coupon.claimedAt = Date.now()
   saveCoupons()
   return { ...coupon }
@@ -2948,7 +2948,7 @@ export async function releaseCoupon(id: string): Promise<Coupon> {
   if (!coupon) {
     throw new Error('券不存在')
   }
-  if (coupon.owner !== 'mock-openid') {
+  if (coupon.owner !== 'demo-openid') {
     throw new Error('这张券不是你的')
   }
   if (coupon.status === 'used') {
@@ -3126,7 +3126,7 @@ export async function getMenuForDate(
   return JSON.parse(JSON.stringify(menu))
 }
 
-// mock 也按北京时间算日期，和云函数保持同一口径
+// 演示也按北京时间算日期，和云函数保持同一口径
 function chinaDateKey(ts: number): string {
   const d = new Date(ts + 8 * 60 * 60 * 1000)
   const month = String(d.getUTCMonth() + 1).padStart(2, '0')
@@ -3184,7 +3184,7 @@ function annualOccurrence(
   }
 }
 
-function collectMockSpecialDays(windowDays: number): SpecialDays {
+function collectDemoSpecialDays(windowDays: number): SpecialDays {
   const profile = loadProfile()
   const today = chinaDateKey(Date.now())
   const days: SpecialDays['days'] = []
@@ -3220,7 +3220,7 @@ function collectMockSpecialDays(windowDays: number): SpecialDays {
 
 export async function getSpecialDays(): Promise<SpecialDays> {
   await delay(60)
-  return collectMockSpecialDays(30)
+  return collectDemoSpecialDays(30)
 }
 
 export async function getMySpecialDays(
@@ -3228,7 +3228,7 @@ export async function getMySpecialDays(
 ): Promise<SpecialDays> {
   await delay(60)
   const days = Number(windowDays) > 0 ? Math.min(30, Math.round(windowDays)) : 4
-  return collectMockSpecialDays(days)
+  return collectDemoSpecialDays(days)
 }
 
 export async function getWeekMenus(): Promise<WeekMenus> {

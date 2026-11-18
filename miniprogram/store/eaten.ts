@@ -1,4 +1,3 @@
-import type { EatenCloudData } from '../services/types'
 import { getEatenCloud, saveEatenCloud } from '../services/api'
 
 const EATEN_KEY = 'kfl_eaten_v1'

@@ -6,3 +6,4 @@ project.private.config.json
 dist/
 
 .tmp/
+.test-build/

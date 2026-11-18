@@ -226,7 +226,7 @@ Page({
     weekStats: null as any,
     weekBars: [] as any[],
     weekBarTotal: 0,
-    todo: { pending: 0, replies: 0, lowStock: 0, preorders: 0 },
+    todayQueue: { pending: 0, replies: 0, lowStock: 0, preorders: 0 },
     dishKeyword: '',
     dishSearchHistory: [] as string[],
     orderSearchHistory: [] as string[],
@@ -896,9 +896,9 @@ Page({
         this._rawOrders = orders
       }
 
-      const todo = silent
+      const todayQueue = silent
         ? {
-            ...this.data.todo,
+            ...this.data.todayQueue,
             pending: active.length,
             preorders: preorderOrders.length
           }
@@ -972,7 +972,7 @@ Page({
         prepDoneCount: prepIngredients.filter(item => item.done).length,
         prepDishDoneCount: Object.keys(prepDishDoneNames).length,
         prepTotal,
-        todo,
+        todayQueue,
         todayClosed,
         lowStockThreshold,
         posterPath: statsRefreshed ? '' : this.data.posterPath,
@@ -1284,7 +1284,7 @@ Page({
       this.setData(
         {
           dishes,
-          todo: { ...this.data.todo, lowStock }
+          todayQueue: { ...this.data.todayQueue, lowStock }
         },
         () => this.applyDishFilter()
       )
@@ -1363,7 +1363,7 @@ Page({
     this.setData(
       {
         dishes,
-        todo: { ...this.data.todo, lowStock },
+        todayQueue: { ...this.data.todayQueue, lowStock },
         restockingAll: false
       },
       () => this.applyDishFilter()
@@ -1494,7 +1494,7 @@ Page({
     this.setData(
       {
         dishes,
-        todo: { ...this.data.todo, lowStock },
+        todayQueue: { ...this.data.todayQueue, lowStock },
         batchBusy: false
       },
       () => this.applyDishFilter()
@@ -1857,7 +1857,7 @@ Page({
     this.setData(
       {
         dishes,
-        todo: { ...this.data.todo, lowStock },
+        todayQueue: { ...this.data.todayQueue, lowStock },
         batchBusy: false
       },
       () => this.applyDishFilter()
@@ -2513,7 +2513,7 @@ Page({
     }
   },
 
-  onTodoTap(e: any) {
+  onQueueTap(e: any) {
     const target = e.currentTarget.dataset.target
     if (target === 'replies') {
       this.setData(
@@ -3261,15 +3261,15 @@ Page({
       const index = (this.data.history || []).findIndex(
         (order: any) => order.id === id
       )
-      const todo =
-        !item.ownerReply && this.data.todo.replies > 0
-          ? { ...this.data.todo, replies: this.data.todo.replies - 1 }
-          : this.data.todo
+      const todayQueue =
+        !item.ownerReply && this.data.todayQueue.replies > 0
+          ? { ...this.data.todayQueue, replies: this.data.todayQueue.replies - 1 }
+          : this.data.todayQueue
       if (index > -1) {
         this.setData({
           [`history[${index}].ownerReply`]: reply,
           [`history[${index}].ownerReplyAt`]: ownerReplyAt,
-          todo
+          todayQueue
         }, () => this.applyHistoryFilter())
       } else {
         await this.load()

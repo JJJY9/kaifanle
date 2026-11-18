@@ -318,7 +318,7 @@ templates.NEW_ORDER_TEMPLATE_ID = 'tpl-new-order'
 templates.ORDER_STATUS_TEMPLATE_ID = 'tpl-order-status'
 templates.MINIPROGRAM_STATE = 'trial'
 
-const api = require(path.join(__dirname, '..', 'cloudfunctions', 'api', 'index.js'))
+const api = require(path.join(__dirname, '..', '..', 'cloudfunctions', 'api', 'index.js'))
 
 async function call(action, payload, openid) {
   currentOpenid = openid

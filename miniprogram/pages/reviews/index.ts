@@ -1,4 +1,3 @@
-import type { Order } from '../../services/types'
 import { getOrders } from '../../services/api'
 import { mealName } from '../../utils/constants'
 import { dishEmoji } from '../../utils/dish-emoji'

@@ -1,4 +1,4 @@
-import * as mock from './mock'
+import * as demo from './demo'
 import { USE_CLOUD } from '../config'
 import { dishEmoji } from '../utils/dish-emoji'
 import { DISH_ART } from '../utils/dish-art-map'
@@ -121,7 +121,7 @@ export async function getCategories(): Promise<Category[]> {
     categoriesCache = { at: Date.now(), data }
     return data.map(item => ({ ...item }))
   }
-  return mock.getCategories()
+  return demo.getCategories()
 }
 
 export async function saveCategory(payload: {
@@ -134,7 +134,7 @@ export async function saveCategory(payload: {
     categoriesCache = null
     return result
   }
-  return mock.saveCategory(payload)
+  return demo.saveCategory(payload)
 }
 
 export async function deleteCategory(id: string): Promise<{ id: string }> {
@@ -143,7 +143,7 @@ export async function deleteCategory(id: string): Promise<{ id: string }> {
     categoriesCache = null
     return result
   }
-  return mock.deleteCategory(id)
+  return demo.deleteCategory(id)
 }
 
 export async function moveCategory(
@@ -158,7 +158,7 @@ export async function moveCategory(
     categoriesCache = null
     return result
   }
-  return mock.moveCategory(id, direction)
+  return demo.moveCategory(id, direction)
 }
 
 // 给菜品补一个卡通插画和 emoji，用作没有上传图片时的占位
@@ -228,7 +228,7 @@ export async function getDishes(): Promise<Dish[]> {
       throw e
     }
   }
-  const data = await mock.getDishes()
+  const data = await demo.getDishes()
   return data.map(decorateDish)
 }
 
@@ -245,7 +245,7 @@ export async function getDish(id: string): Promise<Dish | null> {
       throw e
     }
   }
-  const dish = await mock.getDish(id)
+  const dish = await demo.getDish(id)
   return dish ? decorateDish(dish) : null
 }
 
@@ -255,7 +255,7 @@ export async function toggleDishStatus(id: string): Promise<Dish | null> {
     invalidateDishCache()
     return result
   }
-  return mock.toggleDishStatus(id)
+  return demo.toggleDishStatus(id)
 }
 
 export async function batchUpdateDishCategory(
@@ -270,7 +270,7 @@ export async function batchUpdateDishCategory(
     invalidateDishCache()
     return result
   }
-  return mock.batchUpdateDishCategory(ids, categoryId)
+  return demo.batchUpdateDishCategory(ids, categoryId)
 }
 
 export async function saveDish(payload: DishInput): Promise<Dish> {
@@ -279,7 +279,7 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
     invalidateDishCache()
     return result
   }
-  return mock.saveDish(payload)
+  return demo.saveDish(payload)
 }
 
 export async function moveDish(
@@ -294,7 +294,7 @@ export async function moveDish(
     invalidateDishCache()
     return result
   }
-  return mock.moveDish(id, direction)
+  return demo.moveDish(id, direction)
 }
 
 export async function deleteDish(id: string): Promise<{ id: string }> {
@@ -303,14 +303,14 @@ export async function deleteDish(id: string): Promise<{ id: string }> {
     invalidateDishCache()
     return result
   }
-  return mock.deleteDish(id)
+  return demo.deleteDish(id)
 }
 
 export async function getOrders(): Promise<Order[]> {
   if (USE_CLOUD) {
     return callApi<Order[]>('getOrders')
   }
-  return mock.getOrders()
+  return demo.getOrders()
 }
 
 export async function getOrdersPage(
@@ -323,7 +323,7 @@ export async function getOrdersPage(
       { before, limit }
     )
   }
-  return mock.getOrdersPage(before, limit)
+  return demo.getOrdersPage(before, limit)
 }
 
 export async function getLastOrder(): Promise<Order | null> {
@@ -338,7 +338,7 @@ export async function getLastOrder(): Promise<Order | null> {
     lastOrderCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getLastOrder()
+  return demo.getLastOrder()
 }
 
 export async function getMyActiveOrder(): Promise<Order | null> {
@@ -356,7 +356,7 @@ export async function getMyActiveOrder(): Promise<Order | null> {
     }
     return cloneData(data)
   }
-  return mock.getMyActiveOrder()
+  return demo.getMyActiveOrder()
 }
 
 export async function getMyPendingReviewCount(): Promise<{ count: number }> {
@@ -371,14 +371,14 @@ export async function getMyPendingReviewCount(): Promise<{ count: number }> {
     pendingReviewCache = { at: Date.now(), count: Number(data.count || 0) }
     return { count: pendingReviewCache.count }
   }
-  return mock.getMyPendingReviewCount()
+  return demo.getMyPendingReviewCount()
 }
 
 export async function getActiveOrders(): Promise<Order[]> {
   if (USE_CLOUD) {
     return callApi<Order[]>('getActiveOrders')
   }
-  return mock.getActiveOrders()
+  return demo.getActiveOrders()
 }
 
 export async function acceptPendingOrders(): Promise<{
@@ -387,7 +387,7 @@ export async function acceptPendingOrders(): Promise<{
 }> {
   const result = USE_CLOUD
     ? await callApi<{ done: number; total: number }>('acceptPendingOrders')
-    : await mock.acceptPendingOrders()
+    : await demo.acceptPendingOrders()
   invalidateActiveOrderCache()
   lastOrderCache = null
   return result
@@ -397,14 +397,14 @@ export async function getAllOrders(): Promise<Order[]> {
   if (USE_CLOUD) {
     return callApi<Order[]>('getAllOrders')
   }
-  return mock.getAllOrders()
+  return demo.getAllOrders()
 }
 
 export async function exportData(): Promise<BackupData> {
   if (USE_CLOUD) {
     return callApi<BackupData>('exportData')
   }
-  return mock.exportData()
+  return demo.exportData()
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
@@ -417,13 +417,13 @@ export async function getOrder(id: string): Promise<Order | null> {
     }
     return order
   }
-  return mock.getOrder(id)
+  return demo.getOrder(id)
 }
 
 export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   const order = USE_CLOUD
     ? await callApi<Order>('createOrder', payload)
-    : await mock.createOrder(payload)
+    : await demo.createOrder(payload)
   lastOrderCache = null
   invalidateActiveOrderCache()
   myStatsCache = null
@@ -437,7 +437,7 @@ export async function cancelOrder(
 ): Promise<Order | null> {
   const order = USE_CLOUD
     ? await callApi<Order | null>('cancelOrder', { id, reason })
-    : await mock.cancelOrder(id, reason)
+    : await demo.cancelOrder(id, reason)
   lastOrderCache = null
   invalidateActiveOrderCache()
   myStatsCache = null
@@ -452,7 +452,7 @@ export async function updateOrderNote(
   if (USE_CLOUD) {
     return callApi<Order | null>('updateOrderNote', { id, note })
   }
-  return mock.updateOrderNote(id, note)
+  return demo.updateOrderNote(id, note)
 }
 
 export async function sendOrderMessage(
@@ -466,7 +466,7 @@ export async function sendOrderMessage(
     })
     return res.message
   }
-  return mock.sendOrderMessage(id, content)
+  return demo.sendOrderMessage(id, content)
 }
 
 export async function updateOrderSlot(
@@ -481,7 +481,7 @@ export async function updateOrderSlot(
       scheduledDate
     })
   }
-  return mock.updateOrderSlot(id, meal, scheduledDate)
+  return demo.updateOrderSlot(id, meal, scheduledDate)
 }
 
 export async function urgeOrder(id: string): Promise<Order | null> {
@@ -490,7 +490,7 @@ export async function urgeOrder(id: string): Promise<Order | null> {
     invalidateActiveOrderCache()
     return order
   }
-  return mock.urgeOrder(id)
+  return demo.urgeOrder(id)
 }
 
 export async function rateOrder(
@@ -508,7 +508,7 @@ export async function rateOrder(
         tags,
         images
       })
-    : await mock.rateOrder(id, rating, feedback, tags, images)
+    : await demo.rateOrder(id, rating, feedback, tags, images)
   pendingReviewCache = null
   dishStatsCache = {}
   return order
@@ -522,7 +522,7 @@ export async function replyRating(
   if (USE_CLOUD) {
     return callApi<Order | null>('replyRating', { id, reply, ratedAt })
   }
-  return mock.replyRating(id, reply, ratedAt)
+  return demo.replyRating(id, reply, ratedAt)
 }
 
 export async function updateOrderStatus(
@@ -536,7 +536,7 @@ export async function updateOrderStatus(
         status,
         reason
       })
-    : await mock.updateOrderStatus(id, status, reason)
+    : await demo.updateOrderStatus(id, status, reason)
   invalidateActiveOrderCache()
   dishStatsCache = {}
   return order
@@ -546,28 +546,28 @@ export async function getMe(): Promise<MeInfo> {
   if (USE_CLOUD) {
     return callApi<MeInfo>('getMe')
   }
-  return mock.getMe()
+  return demo.getMe()
 }
 
 export async function initDb(): Promise<InitResult> {
   if (USE_CLOUD) {
     return callApi<InitResult>('initDb')
   }
-  return mock.initDb()
+  return demo.initDb()
 }
 
 export async function createWish(content: string): Promise<Wish> {
   if (USE_CLOUD) {
     return callApi<Wish>('createWish', { content })
   }
-  return mock.createWish(content)
+  return demo.createWish(content)
 }
 
 export async function getWishes(): Promise<Wish[]> {
   if (USE_CLOUD) {
     return callApi<Wish[]>('getWishes')
   }
-  return mock.getWishes()
+  return demo.getWishes()
 }
 
 export async function updateWish(payload: {
@@ -579,14 +579,14 @@ export async function updateWish(payload: {
   if (USE_CLOUD) {
     return callApi<Wish>('updateWish', payload)
   }
-  return mock.updateWish(payload)
+  return demo.updateWish(payload)
 }
 
 export async function deleteWish(id: string): Promise<{ id: string }> {
   if (USE_CLOUD) {
     return callApi<{ id: string }>('deleteWish', { id })
   }
-  return mock.deleteWish(id)
+  return demo.deleteWish(id)
 }
 
 export async function getBusiness(): Promise<Business> {
@@ -601,7 +601,7 @@ export async function getBusiness(): Promise<Business> {
     businessCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getBusiness()
+  return demo.getBusiness()
 }
 
 export async function updateBusiness(payload: Business): Promise<Business> {
@@ -611,7 +611,7 @@ export async function updateBusiness(payload: Business): Promise<Business> {
     invalidateMenuCache()
     return result
   }
-  return mock.updateBusiness(payload)
+  return demo.updateBusiness(payload)
 }
 
 export async function getMyProfile(force = false): Promise<UserProfile> {
@@ -627,14 +627,14 @@ export async function getMyProfile(force = false): Promise<UserProfile> {
     myProfileCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getMyProfile()
+  return demo.getMyProfile()
 }
 
 export async function getFavoritesCloud(): Promise<FavoritesCloudData> {
   if (USE_CLOUD) {
     return callApi<FavoritesCloudData>('getFavorites')
   }
-  return mock.getFavorites()
+  return demo.getFavorites()
 }
 
 export async function saveFavoritesCloud(
@@ -643,14 +643,14 @@ export async function saveFavoritesCloud(
   if (USE_CLOUD) {
     return callApi<FavoritesCloudData>('saveFavorites', payload)
   }
-  return mock.saveFavorites(payload)
+  return demo.saveFavorites(payload)
 }
 
 export async function getEatenCloud(): Promise<EatenCloudData> {
   if (USE_CLOUD) {
     return callApi<EatenCloudData>('getEaten')
   }
-  return mock.getEaten()
+  return demo.getEaten()
 }
 
 export async function saveEatenCloud(
@@ -659,7 +659,7 @@ export async function saveEatenCloud(
   if (USE_CLOUD) {
     return callApi<EatenCloudData>('saveEaten', payload)
   }
-  return mock.saveEaten(payload)
+  return demo.saveEaten(payload)
 }
 
 export async function saveMyProfile(
@@ -671,7 +671,7 @@ export async function saveMyProfile(
     myProfileCache = null
     return result
   }
-  return mock.saveMyProfile(payload)
+  return demo.saveMyProfile(payload)
 }
 
 export async function getSpecialDays(force = false): Promise<SpecialDays> {
@@ -689,7 +689,7 @@ export async function getSpecialDays(force = false): Promise<SpecialDays> {
     specialDaysCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getSpecialDays()
+  return demo.getSpecialDays()
 }
 
 export async function getMySpecialDays(
@@ -727,14 +727,14 @@ export async function getMySpecialDays(
     mySpecialDaysCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getMySpecialDays(windowDays)
+  return demo.getMySpecialDays(windowDays)
 }
 
 export async function getStats(): Promise<StoreStats> {
   if (USE_CLOUD) {
     return callApi<StoreStats>('getStats')
   }
-  return mock.getStats()
+  return demo.getStats()
 }
 
 export async function getKitchenReport(
@@ -743,7 +743,7 @@ export async function getKitchenReport(
   if (USE_CLOUD) {
     return callApi<KitchenReport>('getKitchenReport', { days })
   }
-  return mock.getKitchenReport(days)
+  return demo.getKitchenReport(days)
 }
 
 export async function getKitchenStatus(): Promise<KitchenStatus> {
@@ -758,14 +758,14 @@ export async function getKitchenStatus(): Promise<KitchenStatus> {
     kitchenStatusCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getKitchenStatus()
+  return demo.getKitchenStatus()
 }
 
 export async function getDishSales(name: string): Promise<DishSales> {
   if (USE_CLOUD) {
     return callApi<DishSales>('getDishSales', { name })
   }
-  return mock.getDishSales(name)
+  return demo.getDishSales(name)
 }
 
 export async function getDishStats(dishId: string): Promise<DishStats> {
@@ -778,7 +778,7 @@ export async function getDishStats(dishId: string): Promise<DishStats> {
     dishStatsCache[dishId] = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getDishStats(dishId)
+  return demo.getDishStats(dishId)
 }
 
 export async function getStockLogs(
@@ -788,7 +788,7 @@ export async function getStockLogs(
   if (USE_CLOUD) {
     return callApi<StockLog[]>('getStockLogs', { dishId, limit })
   }
-  return mock.getStockLogs(dishId, limit)
+  return demo.getStockLogs(dishId, limit)
 }
 
 export async function getMyStats(): Promise<MyStats> {
@@ -800,7 +800,7 @@ export async function getMyStats(): Promise<MyStats> {
     myStatsCache = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getMyStats()
+  return demo.getMyStats()
 }
 
 export async function rollMenu(): Promise<any> {
@@ -809,7 +809,7 @@ export async function rollMenu(): Promise<any> {
     invalidateMenuCache()
     return result
   }
-  return mock.rollMenu()
+  return demo.rollMenu()
 }
 
 export async function createCoupon(payload: {
@@ -819,7 +819,7 @@ export async function createCoupon(payload: {
 }): Promise<Coupon> {
   const coupon = USE_CLOUD
     ? await callApi<Coupon>('createCoupon', payload)
-    : await mock.createCoupon(payload)
+    : await demo.createCoupon(payload)
   expiringCouponsCache = null
   return coupon
 }
@@ -828,7 +828,7 @@ export async function getCoupons(): Promise<Coupon[]> {
   if (USE_CLOUD) {
     return callApi<Coupon[]>('getCoupons')
   }
-  return mock.getCoupons()
+  return demo.getCoupons()
 }
 
 export async function getMyExpiringCoupons(): Promise<{ count: number }> {
@@ -843,13 +843,13 @@ export async function getMyExpiringCoupons(): Promise<{ count: number }> {
     expiringCouponsCache = { at: Date.now(), count: Number(data.count || 0) }
     return { count: expiringCouponsCache.count }
   }
-  return mock.getMyExpiringCoupons()
+  return demo.getMyExpiringCoupons()
 }
 
 export async function claimCoupon(id: string): Promise<Coupon> {
   const coupon = USE_CLOUD
     ? await callApi<Coupon>('claimCoupon', { id })
-    : await mock.claimCoupon(id)
+    : await demo.claimCoupon(id)
   expiringCouponsCache = null
   return coupon
 }
@@ -857,7 +857,7 @@ export async function claimCoupon(id: string): Promise<Coupon> {
 export async function useCoupon(id: string): Promise<Coupon> {
   const coupon = USE_CLOUD
     ? await callApi<Coupon>('useCoupon', { id })
-    : await mock.useCoupon(id)
+    : await demo.useCoupon(id)
   expiringCouponsCache = null
   return coupon
 }
@@ -865,7 +865,7 @@ export async function useCoupon(id: string): Promise<Coupon> {
 export async function releaseCoupon(id: string): Promise<Coupon> {
   const coupon = USE_CLOUD
     ? await callApi<Coupon>('releaseCoupon', { id })
-    : await mock.releaseCoupon(id)
+    : await demo.releaseCoupon(id)
   expiringCouponsCache = null
   return coupon
 }
@@ -873,7 +873,7 @@ export async function releaseCoupon(id: string): Promise<Coupon> {
 export async function deleteCoupon(id: string): Promise<{ id: string }> {
   const result = USE_CLOUD
     ? await callApi<{ id: string }>('deleteCoupon', { id })
-    : await mock.deleteCoupon(id)
+    : await demo.deleteCoupon(id)
   expiringCouponsCache = null
   return result
 }
@@ -892,21 +892,21 @@ export async function getMenuForDate(
     menuCache[key] = { at: Date.now(), data }
     return cloneData(data)
   }
-  return mock.getMenuForDate(date, meal)
+  return demo.getMenuForDate(date, meal)
 }
 
 export async function getWeekMenus(): Promise<WeekMenus> {
   if (USE_CLOUD) {
     return callApi<WeekMenus>('getWeekMenus')
   }
-  return mock.getWeekMenus()
+  return demo.getWeekMenus()
 }
 
 export async function getMenuTemplates(): Promise<MenuTemplate[]> {
   if (USE_CLOUD) {
     return callApi<MenuTemplate[]>('getMenuTemplates')
   }
-  return mock.getMenuTemplates()
+  return demo.getMenuTemplates()
 }
 
 export async function saveMenuTemplates(
@@ -915,7 +915,7 @@ export async function saveMenuTemplates(
   if (USE_CLOUD) {
     return callApi<MenuTemplate[]>('saveMenuTemplates', { templates })
   }
-  return mock.saveMenuTemplates(templates)
+  return demo.saveMenuTemplates(templates)
 }
 
 export async function saveMenu(payload: {
@@ -929,7 +929,7 @@ export async function saveMenu(payload: {
     invalidateMenuCache()
     return result
   }
-  return mock.saveMenu(payload)
+  return demo.saveMenu(payload)
 }
 
 export async function deleteMenu(
@@ -947,5 +947,5 @@ export async function deleteMenu(
     invalidateMenuCache()
     return result
   }
-  return mock.deleteMenu(date, meal)
+  return demo.deleteMenu(date, meal)
 }

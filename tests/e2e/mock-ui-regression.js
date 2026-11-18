@@ -2011,9 +2011,9 @@ function chinaDate(offset) {
   )
   check(
     'mock 预订待办数',
-    Number((data.todo || {}).preorders) === (data.preorders || []).length &&
-      Number((data.todo || {}).preorders) >= 1,
-    `待办 ${(data.todo || {}).preorders} 单`
+    Number((data.todayQueue || {}).preorders) === (data.preorders || []).length &&
+      Number((data.todayQueue || {}).preorders) >= 1,
+    `待办 ${(data.todayQueue || {}).preorders} 单`
   )
   check(
     'mock 厨房历史折叠',
@@ -6618,7 +6618,7 @@ function chinaDate(offset) {
     await sleep(2400)
     page = await current()
     data = await page.data()
-    const repliesBefore = Number((data.todo || {}).replies || 0)
+    const repliesBefore = Number((data.todayQueue || {}).replies || 0)
     check(
       'mock 厨房待办显示待回复',
       repliesBefore >= 1,
@@ -6678,7 +6678,7 @@ function chinaDate(offset) {
     await sleep(300)
     await invoke(
       mp,
-      "page.onTodoTap({ currentTarget: { dataset: { target: 'replies' } } })"
+      "page.onQueueTap({ currentTarget: { dataset: { target: 'replies' } } })"
     )
     await sleep(600)
     page = await current()
@@ -6759,8 +6759,8 @@ function chinaDate(offset) {
     )
     check(
       'mock 回复后待办减少',
-      Number((data.todo || {}).replies || 0) === repliesBefore - 1,
-      `待回复 ${(data.todo || {}).replies}`
+      Number((data.todayQueue || {}).replies || 0) === repliesBefore - 1,
+      `待回复 ${(data.todayQueue || {}).replies}`
     )
 
     const secondReply = '改一句：谢谢你呀'
@@ -6784,8 +6784,8 @@ function chinaDate(offset) {
     )
     check(
       'mock 改回复不重复扣待办',
-      Number((data.todo || {}).replies || 0) === repliesBefore - 1,
-      `待回复 ${(data.todo || {}).replies}`
+      Number((data.todayQueue || {}).replies || 0) === repliesBefore - 1,
+      `待回复 ${(data.todayQueue || {}).replies}`
     )
 
     await mp.navigateBack()

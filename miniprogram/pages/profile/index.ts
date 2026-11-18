@@ -227,7 +227,7 @@ Page({
         entries: this.buildEntries(me.isAdmin, me.initialized, couponCount)
       })
     } catch (e) {
-      // 云环境还没连上时，云模式下按「未初始化」处理；mock 模式保持可用
+      // 云环境还没连上时，云模式下按「未初始化」处理；演示模式保持可用
       this.setData({
         isAdmin: !USE_CLOUD,
         initialized: !USE_CLOUD,

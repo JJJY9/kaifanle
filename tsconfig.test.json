@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".test-build",
+    "rootDir": "."
+  },
+  "include": [
+    "miniprogram/utils/format.ts",
+    "miniprogram/utils/orders-csv.ts",
+    "miniprogram/utils/constants.ts",
+    "miniprogram/services/types.ts",
+    "tests/**/*.ts",
+    "typings/**/*.d.ts"
+  ]
+}

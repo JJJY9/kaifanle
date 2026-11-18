@@ -86,34 +86,34 @@
       <view class="special-retry" bindtap="onRetrySpecialDays">重试</view>
     </view>
 
-    <view wx:if="{{todo.pending || todo.replies || todo.lowStock || todo.preorders}}" class="todo-card card">
-      <view class="todo-head">
-        <text class="todo-title">今日待办</text>
-        <view class="todo-head-right">
-          <text class="todo-sub">点一下跳过去</text>
+    <view wx:if="{{todayQueue.pending || todayQueue.replies || todayQueue.lowStock || todayQueue.preorders}}" class="today-card card">
+      <view class="today-head">
+        <text class="today-title">今日待办</text>
+        <view class="today-head-right">
+          <text class="today-sub">点一下跳过去</text>
           <view
-            wx:if="{{todo.lowStock}}"
-            class="todo-restock {{restockingAll ? 'busy' : ''}}"
+            wx:if="{{todayQueue.lowStock}}"
+            class="today-restock {{restockingAll ? 'busy' : ''}}"
             catchtap="onRestockAll"
           >{{restockingAll ? '补货中…' : '全部补5'}}</view>
         </view>
       </view>
-      <view class="todo-row">
-        <view wx:if="{{todo.pending}}" class="todo-item pending" data-target="orders" bindtap="onTodoTap">
-          <text class="todo-num">{{todo.pending}}</text>
-          <text class="todo-label">进行中的单</text>
+      <view class="today-row">
+        <view wx:if="{{todayQueue.pending}}" class="today-item pending" data-target="orders" bindtap="onQueueTap">
+          <text class="today-num">{{todayQueue.pending}}</text>
+          <text class="today-label">进行中的单</text>
         </view>
-        <view wx:if="{{todo.replies}}" class="todo-item replies" data-target="replies" bindtap="onTodoTap">
-          <text class="todo-num">{{todo.replies}}</text>
-          <text class="todo-label">评价待回复</text>
+        <view wx:if="{{todayQueue.replies}}" class="today-item replies" data-target="replies" bindtap="onQueueTap">
+          <text class="today-num">{{todayQueue.replies}}</text>
+          <text class="today-label">评价待回复</text>
         </view>
-        <view wx:if="{{todo.lowStock}}" class="todo-item stock" data-target="stock" bindtap="onTodoTap">
-          <text class="todo-num">{{todo.lowStock}}</text>
-          <text class="todo-label">快卖完了</text>
+        <view wx:if="{{todayQueue.lowStock}}" class="today-item stock" data-target="stock" bindtap="onQueueTap">
+          <text class="today-num">{{todayQueue.lowStock}}</text>
+          <text class="today-label">快卖完了</text>
         </view>
-        <view wx:if="{{todo.preorders}}" class="todo-item preorders" data-target="preorders" bindtap="onTodoTap">
-          <text class="todo-num">{{todo.preorders}}</text>
-          <text class="todo-label">未来预订</text>
+        <view wx:if="{{todayQueue.preorders}}" class="today-item preorders" data-target="preorders" bindtap="onQueueTap">
+          <text class="today-num">{{todayQueue.preorders}}</text>
+          <text class="today-label">未来预订</text>
         </view>
       </view>
     </view>
@@ -381,7 +381,7 @@
           class="history-all"
           catchtap="onToggleHistoryAll"
         >{{historyAll ? '收起' : '看全部'}}</view>
-        <view class="history-toggle">{{showHistory ? '收起' : '看最近 10 单'}}<text wx:if="{{todo.replies}}" class="history-reply-badge">{{todo.replies}} 待回复</text></view>
+        <view class="history-toggle">{{showHistory ? '收起' : '看最近 10 单'}}<text wx:if="{{todayQueue.replies}}" class="history-reply-badge">{{todayQueue.replies}} 待回复</text></view>
       </view>
     </view>
     <block wx:if="{{showHistory}}">
@@ -397,7 +397,7 @@
       </view>
       <view class="history-filter">
         <view class="history-chip {{!historyOnlyPending ? 'active' : ''}}" data-only="all" bindtap="onHistoryFilter">全部</view>
-        <view class="history-chip {{historyOnlyPending ? 'active' : ''}}" data-only="pending" bindtap="onHistoryFilter">待回复 {{todo.replies}}</view>
+        <view class="history-chip {{historyOnlyPending ? 'active' : ''}}" data-only="pending" bindtap="onHistoryFilter">待回复 {{todayQueue.replies}}</view>
       </view>
       <view class="history-filter range">
         <view class="history-chip {{historyMeal === 'all' ? 'active' : ''}}" data-meal="all" bindtap="onHistoryMeal">全部餐次</view>

@@ -454,7 +454,7 @@ Page({
         })
         this.setData({ image: upload.fileID })
       } else {
-        // mock 模式下临时预览，重进小程序后失效
+        // 演示模式下临时预览，重进小程序后失效
         this.setData({ image: tempFilePath })
       }
       wx.showToast({ title: '图片已上传', icon: 'none' })
