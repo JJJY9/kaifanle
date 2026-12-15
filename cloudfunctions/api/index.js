@@ -264,6 +264,18 @@ function isMissingDocError(e) {
   )
 }
 
+async function getOrderDoc(id) {
+  try {
+    const res = await db.collection('orders').doc(id).get()
+    return res.data
+  } catch (e) {
+    if (isMissingDocError(e)) {
+      throw new Error('订单不存在')
+    }
+    throw e
+  }
+}
+
 async function getConfig() {
   try {
     const res = await db.collection('config').doc(CONFIG_ID).get()
@@ -2935,8 +2947,7 @@ async function getOrder(id, openid) {
   if (!id) {
     throw new Error('缺少订单 ID')
   }
-  const res = await db.collection('orders').doc(id).get()
-  const order = res.data
+  const order = await getOrderDoc(id)
   const admin = await isAdminOpenid(openid)
   if (order._openid !== openid && !admin) {
     throw new Error('没有权限查看这个订单')
@@ -3280,8 +3291,7 @@ async function cancelOrder(payload, openid) {
   if (!payload.id) {
     throw new Error('缺少订单 ID')
   }
-  const res = await db.collection('orders').doc(payload.id).get()
-  const order = res.data
+  const order = await getOrderDoc(payload.id)
   const admin = await isAdminOpenid(openid)
   if (order._openid !== openid && !admin) {
     throw new Error('没有权限取消这个订单')
@@ -3330,16 +3340,7 @@ async function updateOrderNote(payload, openid) {
   if (!id) {
     throw new Error('缺少订单 ID')
   }
-  let order
-  try {
-    const res = await db.collection('orders').doc(id).get()
-    order = res.data
-  } catch (e) {
-    if (isMissingDocError(e)) {
-      throw new Error('订单不存在')
-    }
-    throw e
-  }
+  const order = await getOrderDoc(id)
   if (order._openid !== openid) {
     throw new Error('只能改自己的订单')
   }
@@ -3428,16 +3429,7 @@ async function sendOrderMessage(payload, openid) {
   if (!content) {
     throw new Error('说点什么吧')
   }
-  let order
-  try {
-    const res = await db.collection('orders').doc(id).get()
-    order = res.data
-  } catch (e) {
-    if (isMissingDocError(e)) {
-      throw new Error('订单不存在')
-    }
-    throw e
-  }
+  const order = await getOrderDoc(id)
   const admin = await isAdminOpenid(openid)
   if (!admin && order._openid !== openid) {
     throw new Error('只能在自己的订单里留言')
@@ -3463,16 +3455,7 @@ async function updateOrderSlot(payload, openid) {
   if (!id || !meal) {
     throw new Error('参数不完整')
   }
-  let order
-  try {
-    const res = await db.collection('orders').doc(id).get()
-    order = res.data
-  } catch (e) {
-    if (isMissingDocError(e)) {
-      throw new Error('订单不存在')
-    }
-    throw e
-  }
+  const order = await getOrderDoc(id)
   if (order._openid !== openid) {
     throw new Error('只能改自己的订单')
   }
@@ -3536,6 +3519,10 @@ async function updateOrderSlot(payload, openid) {
     if (!dish || dish.status === 'off') {
       throw new Error(`${item.name} 已经下架了`)
     }
+    // 与下单/结算页保持一致：手动标成售罄的菜不能再改到这一餐
+    if (dish.status !== 'on') {
+      throw new Error(`${item.name} 已经卖完了`)
+    }
     if (!Array.isArray(dish.meals) || dish.meals.indexOf(meal) === -1) {
       throw new Error(`${item.name} 这一餐不供应`)
     }
@@ -3548,7 +3535,19 @@ async function updateOrderSlot(payload, openid) {
     scheduledDate: date,
     slotUpdatedAt: Date.now()
   }
-  if (meal !== order.meal) {
+  let resetExpectedTime = meal !== order.meal
+  if (!resetExpectedTime && date === today) {
+    // 改到今天时，原来选的期望时间可能已经过了，回退为「尽快」免得厨房收到过去的时间
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(order.expectedTime || ''))
+    if (match) {
+      const current = chinaNow()
+      const expectedMinutes = Number(match[1]) * 60 + Number(match[2])
+      if (current.h * 60 + current.m >= expectedMinutes) {
+        resetExpectedTime = true
+      }
+    }
+  }
+  if (resetExpectedTime) {
     data.expectedTime = '尽快'
   }
   const upd = await db
@@ -3566,8 +3565,7 @@ async function urgeOrder(payload, openid) {
   if (!payload.id) {
     throw new Error('缺少订单 ID')
   }
-  const res = await db.collection('orders').doc(payload.id).get()
-  const order = res.data
+  const order = await getOrderDoc(payload.id)
   if (order._openid !== openid) {
     throw new Error('只能催自己的订单')
   }
@@ -3608,8 +3606,7 @@ async function rateOrder(payload, openid) {
   if (!payload || !payload.id) {
     throw new Error('缺少订单 ID')
   }
-  const res = await db.collection('orders').doc(payload.id).get()
-  const order = res.data
+  const order = await getOrderDoc(payload.id)
   if (order._openid !== openid) {
     throw new Error('只能评价自己的订单')
   }
@@ -3644,7 +3641,6 @@ async function rateOrder(payload, openid) {
       images.push(value.slice(0, 300))
     }
   })
-  const now = Date.now()
   const oldTags = Array.isArray(order.ratingTags) ? order.ratingTags : []
   const oldImages = Array.isArray(order.ratingImages)
     ? order.ratingImages
@@ -3663,19 +3659,31 @@ async function rateOrder(payload, openid) {
     String(order.feedback || '') !== feedback ||
     tagsChanged ||
     imagesChanged
+  // 内容没变就不写库，避免白白刷新 ratedAt 让掌勺人正在写的回复失效
+  if (!changed) {
+    return withId(order)
+  }
   const data = {
     rating,
     feedback,
     ratingTags: tags,
     ratingImages: images,
-    ratedAt: now
+    ratedAt: Date.now(),
+    // 评价变了，旧回复不再对应这条评价，一律清掉：
+    // 即使本次读到的快照里还没有回复，也可能在读和写之间被掌勺人针对旧评价写上
+    ownerReply: '',
+    ownerReplyAt: 0
   }
-  // 评价变了，旧回复不再对应这条评价，清掉避免错配
-  if (changed && order.ownerReply) {
-    data.ownerReply = ''
-    data.ownerReplyAt = 0
+  // 条件更新：读后写窗口里评价被改过（ratedAt 变了）就失败，避免把别人的更新覆盖掉
+  const cond = { _id: payload.id, status: 'completed' }
+  cond.ratedAt = order.ratedAt ? order.ratedAt : _.exists(false)
+  const upd = await db
+    .collection('orders')
+    .where(cond)
+    .update({ data })
+  if (!upd.stats || upd.stats.updated !== 1) {
+    throw new Error('订单评价刚刚变了，刷新看看')
   }
-  await db.collection('orders').doc(payload.id).update({ data })
   return withId(Object.assign({}, order, data))
 }
 
@@ -3685,16 +3693,7 @@ async function replyRating(payload, openid) {
   if (!payload || !payload.id) {
     throw new Error('缺少订单 ID')
   }
-  let order
-  try {
-    const res = await db.collection('orders').doc(payload.id).get()
-    order = res.data
-  } catch (e) {
-    if (isMissingDocError(e)) {
-      throw new Error('订单不存在')
-    }
-    throw e
-  }
+  const order = await getOrderDoc(payload.id)
   if (order.status !== 'completed') {
     throw new Error('吃完才能回复哦')
   }

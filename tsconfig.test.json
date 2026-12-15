@@ -11,6 +11,7 @@
     "miniprogram/utils/orders-csv.ts",
     "miniprogram/utils/constants.ts",
     "miniprogram/utils/order-rules.ts",
+    "miniprogram/utils/receipt.ts",
     "miniprogram/utils/dish-emoji.ts",
     "miniprogram/utils/dish-art-map.ts",
     "miniprogram/store/cart.ts",

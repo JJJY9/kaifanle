@@ -12,6 +12,32 @@ export function clampLineQty(value: any): number {
   return Math.min(MAX_LINE_QTY, qty)
 }
 
+// 期望时间：空值回退「尽快」；指定今天的单如果所选时刻已经到点/过点，也回退「尽快」，
+// 与服务端 updateOrderSlot 的处理保持一致
+export function resolveExpectedTime(
+  date: string,
+  today: string,
+  time: string,
+  nowMinutes: number
+): string {
+  const value = String(time || '').trim()
+  if (!value) {
+    return '尽快'
+  }
+  if (!date || date !== today) {
+    return value
+  }
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value)
+  if (!match) {
+    return value
+  }
+  const expectedMinutes = Number(match[1]) * 60 + Number(match[2])
+  if (!Number.isFinite(expectedMinutes) || !Number.isFinite(nowMinutes)) {
+    return value
+  }
+  return nowMinutes >= expectedMinutes ? '尽快' : value
+}
+
 // 首页点餐前的准入判断：下架/售罄/菜单还在刷新/当前餐次不供应都拦下，返回原因或空串
 export function addBlockedReason(
   dish: Dish | null,

@@ -20,7 +20,8 @@ export function addOrderToCart(
   }
   let added = 0
   let skipped = 0
-  order.items.forEach(item => {
+  ;(order.items || []).forEach(item => {
+    const specs = Array.isArray(item.specs) ? item.specs : []
     const dish = dishes ? dishMap[item.dishId] : null
     if (
       dishes &&
@@ -48,11 +49,11 @@ export function addOrderToCart(
       price: dish
         ? dish.price +
           (dish.addons || [])
-            .filter(addon => item.specs.indexOf(addon.name) > -1)
+            .filter(addon => specs.indexOf(addon.name) > -1)
             .reduce((sum, addon) => sum + addon.price, 0)
         : item.price,
       qty,
-      specs: item.specs,
+      specs,
       note: item.note,
       color: dish ? dish.color : '#FFD23F'
     })

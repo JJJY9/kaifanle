@@ -1090,7 +1090,7 @@ async function run() {
   assert.strictEqual(res.ok, false)
   assert.ok(String(res.error).indexOf('不太合适') > -1)
   res = await call('getOrder', { id: created.data.id }, 'admin-openid')
-  assert.strictEqual(res.data.ownerReply, undefined)
+  assert.strictEqual(res.data.ownerReply, '')
   const timelineBeforeReply = res.data.timeline.length
   res = await call(
     'replyRating',
@@ -1254,6 +1254,73 @@ async function run() {
   assert.strictEqual(repliedOrder.ownerReply, '新评价回复')
   res = await call('getActiveOrders', {}, 'admin-openid')
   assert.ok(!res.data.some(order => order.id === created.data.id))
+
+  // 原样重复提交评价：不写库、不刷新 ratedAt、不清掉已有回复
+  res = await call(
+    'rateOrder',
+    { id: created.data.id, rating: 3, feedback: '超好吃' },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.ownerReply, '新评价回复')
+  res = await call('getOrder', { id: created.data.id }, 'girl-openid')
+  assert.strictEqual(res.data.ratedAt, restoredRatedAt)
+  assert.strictEqual(res.data.ownerReply, '新评价回复')
+
+  // 读后写窗口里掌勺人刚给旧评价写了回复：顾客改评仍要把它清掉，不能错配到新评价上
+  beforeQueryUpdate = name => {
+    if (name !== 'orders') {
+      return
+    }
+    const doc = ensure('orders').get(created.data.id)
+    if (doc) {
+      doc.ownerReply = '并发写上的旧回复'
+    }
+  }
+  res = await call(
+    'rateOrder',
+    { id: created.data.id, rating: 2, feedback: '有点咸' },
+    'girl-openid'
+  )
+  beforeQueryUpdate = null
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.ownerReply, '')
+  assert.strictEqual(res.data.ownerReplyAt, 0)
+  res = await call('getOrder', { id: created.data.id }, 'admin-openid')
+  assert.strictEqual(res.data.rating, 2)
+  assert.strictEqual(res.data.feedback, '有点咸')
+  assert.strictEqual(res.data.ownerReply, '')
+
+  // 读后写窗口里评价被别的请求改过（ratedAt 变了）：条件更新拒绝覆盖
+  beforeQueryUpdate = name => {
+    if (name !== 'orders') {
+      return
+    }
+    const doc = ensure('orders').get(created.data.id)
+    if (doc) {
+      doc.ratedAt = Number(doc.ratedAt || 0) + 1
+    }
+  }
+  res = await call(
+    'rateOrder',
+    { id: created.data.id, rating: 1, feedback: '又改了' },
+    'girl-openid'
+  )
+  beforeQueryUpdate = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('评价刚刚变了') > -1)
+  res = await call('getOrder', { id: created.data.id }, 'admin-openid')
+  assert.strictEqual(res.data.rating, 2)
+  assert.strictEqual(res.data.feedback, '有点咸')
+
+  // 改回 3 分，后续今日看板仍按好评统计
+  res = await call(
+    'rateOrder',
+    { id: created.data.id, rating: 3, feedback: '超好吃' },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.rating, 3)
 
   res = await call('toggleDishStatus', { id: 'd01' }, 'admin-openid')
   assert.strictEqual(res.ok, true)
@@ -3539,6 +3606,117 @@ async function run() {
     'girl-openid'
   )
   assert.strictEqual(res.ok, false)
+
+  // 改时间/取消/催单/评价/查看遇到不存在的订单，统一返回「订单不存在」
+  res = await call(
+    'updateOrderSlot',
+    { id: 'no-such-order', meal: 'lunch', scheduledDate: chinaDate(1) },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+  res = await call('cancelOrder', { id: 'no-such-order' }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+  res = await call('urgeOrder', { id: 'no-such-order' }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+  res = await call(
+    'rateOrder',
+    { id: 'no-such-order', rating: 3 },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+  res = await call('getOrder', { id: 'no-such-order' }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+
+  // 改到另一天：期望时间保留；改到今天且所选时刻已过点：回退「尽快」
+  await call(
+    'deleteMenu',
+    { date: chinaDate(1), meal: 'lunch' },
+    'admin-openid'
+  )
+  await call(
+    'deleteMenu',
+    { date: chinaDate(2), meal: 'lunch' },
+    'admin-openid'
+  )
+  const keepTimeOrder = await call(
+    'createOrder',
+    {
+      items: [{ dishId: 'd02', qty: 1, specs: [] }],
+      meal: 'lunch',
+      expectedTime: '12:30',
+      mode: '在家吃',
+      scheduledDate: chinaDate(1)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(keepTimeOrder.ok, true)
+  res = await call(
+    'updateOrderSlot',
+    {
+      id: keepTimeOrder.data.id,
+      meal: 'lunch',
+      scheduledDate: chinaDate(2)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.expectedTime, '12:30')
+  res = await call(
+    'updateOrderSlot',
+    {
+      id: keepTimeOrder.data.id,
+      meal: 'lunch',
+      scheduledDate: chinaDate(0)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.scheduledDate, chinaDate(0))
+  assert.strictEqual(res.data.expectedTime, '尽快')
+
+  // 手动售罄的菜不能通过改时间悄悄挪进新餐次
+  const soldSlotOrder = await call(
+    'createOrder',
+    {
+      items: [{ dishId: 'd02', qty: 1, specs: [] }],
+      meal: 'lunch',
+      expectedTime: '12:00',
+      mode: '在家吃',
+      scheduledDate: chinaDate(1)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(soldSlotOrder.ok, true)
+  res = await call('toggleDishStatus', { id: 'd02' }, 'admin-openid')
+  assert.strictEqual(res.data.status, 'soldout')
+  res = await call(
+    'updateOrderSlot',
+    {
+      id: soldSlotOrder.data.id,
+      meal: 'lunch',
+      scheduledDate: chinaDate(2)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('卖完了') > -1)
+  res = await call('toggleDishStatus', { id: 'd02' }, 'admin-openid')
+  assert.strictEqual(res.data.status, 'on')
+  res = await call(
+    'updateOrderSlot',
+    {
+      id: soldSlotOrder.data.id,
+      meal: 'lunch',
+      scheduledDate: chinaDate(2)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
 
   console.log(
     '云函数冒烟测试通过：初始化、菜单、菜品 CRUD、下单计价、权限、状态流转、取消订单、订单评价与回复、许愿池、营业设置、每日菜单、口味档案、今日看板、爱心券、售罄拦截、订阅消息。'

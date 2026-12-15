@@ -165,8 +165,11 @@ Page({
       isPreorder:
         (order.scheduledDate ||
           dateInputString(new Date(order.createdAt))) > today,
-      summary: itemSummary(order.items.map(item => item.name)),
-      totalQty: order.items.reduce((sum, item) => sum + item.qty, 0),
+      summary: itemSummary((order.items || []).map(item => item.name)),
+      totalQty: (order.items || []).reduce(
+        (sum, item) => sum + item.qty,
+        0
+      ),
       rated: Boolean(order.rating),
       ratingEmoji:
         Number(order.rating) === 3

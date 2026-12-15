@@ -4,7 +4,8 @@ import {
   MAX_LINE_QTY,
   MAX_ORDER_LINES,
   addBlockedReason,
-  clampLineQty
+  clampLineQty,
+  resolveExpectedTime
 } from '../miniprogram/utils/order-rules'
 
 function makeDish(overrides: any = {}) {
@@ -89,5 +90,44 @@ test('addBlockedReason：菜单刷新中或旧筛选结果里的菜拦截', () =
       'lunch|2026-12-15'
     ),
     '今天卖完啦'
+  )
+})
+
+test('resolveExpectedTime：非今天保持原选择，空值回退尽快', () => {
+  assert.equal(
+    resolveExpectedTime('2026-12-16', '2026-12-15', '07:30', 12 * 60),
+    '07:30'
+  )
+  assert.equal(resolveExpectedTime('2026-12-15', '2026-12-15', '', 600), '尽快')
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '尽快', 600),
+    '尽快'
+  )
+})
+
+test('resolveExpectedTime：今天的单所选时刻已到点/过点回退尽快', () => {
+  // 08:00 选 08:00 已到点
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '08:00', 8 * 60),
+    '尽快'
+  )
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '07:30', 8 * 60 + 5),
+    '尽快'
+  )
+  // 还没到点保留
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '08:30', 8 * 60),
+    '08:30'
+  )
+  // 午夜边界 00:00 视为已到点
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '00:00', 0),
+    '尽快'
+  )
+  // 非时间格式原样返回
+  assert.equal(
+    resolveExpectedTime('2026-12-15', '2026-12-15', '看心情', 600),
+    '看心情'
   )
 })

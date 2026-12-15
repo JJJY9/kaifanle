@@ -1,9 +1,11 @@
+import { roundMoney } from './format'
+
 export function orderReceiptLines(order: any): any[] {
   return (order.items || []).map((item: any, index: number) => ({
     key: `${index}-${item.dishId || item.name}`,
     name: item.name,
     qty: Number(item.qty || 0),
-    lineTotal: Number(item.price || 0) * Number(item.qty || 0),
+    lineTotal: roundMoney(Number(item.price || 0) * Number(item.qty || 0)),
     specText: Array.isArray(item.specs) ? item.specs.join(' / ') : '',
     allergenText: Array.isArray(item.allergens)
       ? item.allergens.join('、')

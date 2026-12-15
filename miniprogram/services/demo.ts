@@ -1519,6 +1519,10 @@ export async function updateOrderSlot(
     if (!dish || dish.status === 'off') {
       throw new Error(`${item.name} 已经下架了`)
     }
+    // 与下单/结算页保持一致：手动标成售罄的菜不能再改到这一餐
+    if (dish.status !== 'on') {
+      throw new Error(`${item.name} 已经卖完了`)
+    }
     if (!Array.isArray(dish.meals) || dish.meals.indexOf(meal) === -1) {
       throw new Error(`${item.name} 这一餐不供应`)
     }
@@ -1527,9 +1531,24 @@ export async function updateOrderSlot(
     }
   }
   const changedMeal = meal !== order.meal
+  let resetExpectedTime = changedMeal
+  if (!resetExpectedTime && scheduledDate === today) {
+    // 改到今天时，原来选的期望时间可能已经过了，回退为「尽快」
+    const match = /^(\d{1,2}):(\d{2})$/.exec(
+      String(order.expectedTime || '')
+    )
+    if (match) {
+      const now = new Date()
+      const nowMinutes = now.getHours() * 60 + now.getMinutes()
+      const expectedMinutes = Number(match[1]) * 60 + Number(match[2])
+      if (nowMinutes >= expectedMinutes) {
+        resetExpectedTime = true
+      }
+    }
+  }
   order.meal = meal
   order.scheduledDate = scheduledDate
-  if (changedMeal) {
+  if (resetExpectedTime) {
     order.expectedTime = '尽快'
   }
   order.slotUpdatedAt = Date.now()
@@ -1620,15 +1639,18 @@ export async function rateOrder(
     String(order.feedback || '') !== feedbackText ||
     tagsChanged ||
     imagesChanged
+  // 内容没变就不写库，避免白白刷新 ratedAt 让掌勺人正在写的回复失效
+  if (!changed) {
+    return { ...order }
+  }
   order.rating = Number(rating)
   order.feedback = feedbackText
   order.ratingTags = ratingTags
   order.ratingImages = ratingImages
   order.ratedAt = Date.now()
-  if (changed && order.ownerReply) {
-    order.ownerReply = ''
-    order.ownerReplyAt = 0
-  }
+  // 评价变了，针对旧评价的回复一律清掉（可能是在同一窗口里刚被掌勺人写上的）
+  order.ownerReply = ''
+  order.ownerReplyAt = 0
   saveOrders()
   return { ...order }
 }

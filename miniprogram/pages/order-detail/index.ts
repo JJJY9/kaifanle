@@ -197,19 +197,20 @@ Page({
         ? `msg-${messages.length - 1}`
         : ''
       const profile = order.profile
+      const dislikes =
+        profile && Array.isArray(profile.dislikes) ? profile.dislikes : []
+      const tastes =
+        profile && Array.isArray(profile.tastes) ? profile.tastes : []
       const profileText =
-        profile && (profile.dislikes.length || profile.tastes.length)
+        dislikes.length || tastes.length
           ? [
-              profile.dislikes.length
-                ? `忌口：${profile.dislikes.join('、')}`
-                : '',
-              profile.tastes.length
-                ? `口味：${profile.tastes.join('、')}`
-                : ''
+              dislikes.length ? `忌口：${dislikes.join('、')}` : '',
+              tastes.length ? `口味：${tastes.join('、')}` : ''
             ]
               .filter(Boolean)
               .join(' · ')
           : ''
+      const orderItems = Array.isArray(order.items) ? order.items : []
 
       this.setData({
         order: {
@@ -230,11 +231,11 @@ Page({
                 order.ownerReplyAt
               )}`
             : '',
-          items: order.items.map((item, index) => ({
+          items: orderItems.map((item: any, index: number) => ({
             ...item,
             key: `${index}-${item.dishId}`,
             lineTotal: roundMoney(item.price * item.qty),
-            specText: item.specs.join(' / '),
+            specText: Array.isArray(item.specs) ? item.specs.join(' / ') : '',
             favorite: item.dishId ? favorites.has(item.dishId) : false
           }))
         },
@@ -364,8 +365,9 @@ Page({
       }
       return `${minutes} 分钟`
     }
+    const timeline = Array.isArray(order.timeline) ? order.timeline : []
     if (order.status === 'cancelled') {
-      const last = order.timeline[order.timeline.length - 1]
+      const last = timeline[timeline.length - 1]
       return [
         {
           status: 'pending',
@@ -389,7 +391,7 @@ Page({
     const currentIndex = FLOW.indexOf(order.status)
     let previousAt = Number(order.createdAt) || 0
     return FLOW.map((status, index) => {
-      const entry = order.timeline.find(item => item.status === status)
+      const entry = timeline.find(item => item.status === status)
       const entryAt = entry ? Number(entry.time) || 0 : 0
       const deltaText =
         entry && index > 0 ? spanText(previousAt, entryAt) : ''
@@ -553,6 +555,10 @@ Page({
     if (!order || this.data.submittingRating) {
       return
     }
+    if (this.data.uploadingRatingImage) {
+      wx.showToast({ title: '图片还在上传，稍等一下', icon: 'none' })
+      return
+    }
     if (!this.data.rating) {
       wx.showToast({ title: '先选一个评价吧', icon: 'none' })
       return
@@ -590,9 +596,22 @@ Page({
       this.setData({ slotEditVisible: false })
       return
     }
-    const date =
+    // 页面可能跨零点停留，重新计算可选日期范围并把旧日期夹到今天
+    const today = dateInputString()
+    const max = new Date()
+    max.setDate(max.getDate() + 7)
+    const maxDate = dateInputString(max)
+    let date =
       order.scheduledDate || dateInputString(new Date(order.createdAt))
+    if (date < today) {
+      date = today
+    }
+    if (date > maxDate) {
+      date = maxDate
+    }
     this.setData({
+      todayDate: today,
+      maxDate,
       slotEditVisible: true,
       slotMeal: order.meal,
       slotDate: date,
@@ -601,11 +620,22 @@ Page({
   },
 
   onSelectSlotMeal(e: any) {
-    this.setData({ slotMeal: e.currentTarget.dataset.meal })
+    const meal = String(e.currentTarget.dataset.meal || '')
+    if (!MEALS.some(item => item.id === meal)) {
+      return
+    }
+    this.setData({ slotMeal: meal })
   },
 
   onSlotDateChange(e: any) {
-    const date = e.detail.value
+    const date = String((e && e.detail && e.detail.value) || '')
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      date < this.data.todayDate ||
+      date > this.data.maxDate
+    ) {
+      return
+    }
     this.setData({
       slotDate: date,
       slotDateText: dateLabel(date)
@@ -615,6 +645,17 @@ Page({
   async onSaveSlot() {
     const order = this.data.order
     if (!order || this.data.slotSaving) {
+      return
+    }
+    if (!MEALS.some(item => item.id === this.data.slotMeal)) {
+      return
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(this.data.slotDate) ||
+      this.data.slotDate < this.data.todayDate ||
+      this.data.slotDate > this.data.maxDate
+    ) {
+      wx.showToast({ title: '只能改到今天到 7 天内', icon: 'none' })
       return
     }
     if (
@@ -1082,7 +1123,7 @@ Page({
     return {
       title: order
         ? `我在张饱饭堂点了「${itemSummary(
-            order.items.map((item: any) => item.name)
+            (order.items || []).map((item: any) => item.name)
           )}」`
         : '张饱饭堂 · 她点单，你掌勺',
       path: '/pages/home/index'

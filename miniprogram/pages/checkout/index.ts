@@ -17,7 +17,7 @@ import {
   roundMoney
 } from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
-import { MAX_LINE_QTY, MAX_ORDER_LINES } from '../../utils/order-rules'
+import { MAX_LINE_QTY, MAX_ORDER_LINES, resolveExpectedTime } from '../../utils/order-rules'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 
 const TIME_OPTIONS: Record<MealId, string[]> = {
@@ -176,7 +176,10 @@ Page({
       wx.navigateBack({ delta: 1 })
       return
     }
-    const meal = (options.meal || currentMeal()) as MealId
+    const requestedMeal = String(options.meal || '')
+    const meal: MealId = MEALS.some(item => item.id === requestedMeal)
+      ? (requestedMeal as MealId)
+      : currentMeal()
     const todayDate = dateInputString()
     const max = new Date()
     max.setDate(max.getDate() + 7)
@@ -206,6 +209,48 @@ Page({
     this.loadKitchenHint()
     this.loadProfile()
     this.newRequestId()
+  },
+
+  onShow() {
+    this.syncTodayRollover()
+  },
+
+  // 页面跨零点停留后，今天的日期和可预订范围会变，需要重算并夹取已选日期
+  syncTodayRollover() {
+    const today = dateInputString()
+    if (!this.data.scheduledDate || today === this.data.todayDate) {
+      return
+    }
+    const max = new Date()
+    max.setDate(max.getDate() + 7)
+    const maxDate = dateInputString(max)
+    const stale = this.data.scheduledDate < today
+    if (!stale && this.data.scheduledDate <= maxDate) {
+      this.setData({ todayDate: today, maxDate })
+      return
+    }
+    const scheduledDate = stale ? today : maxDate
+    this.newRequestId()
+    this._slotInvalid = {}
+    const lines = buildLines(this.data.meal, scheduledDate)
+    this.setData(
+      {
+        todayDate: today,
+        maxDate,
+        scheduledDate,
+        dateDisplay: dateLabel(scheduledDate, today),
+        timeIndex: preferredTimeIndex(this.data.meal, scheduledDate, today),
+        lines,
+        total: totalOf(lines),
+        slotInvalidCount: 0,
+        slotError: ''
+      },
+      () => {
+        this.checkClosed(this.data.meal)
+        this.checkSlot(this.data.meal, scheduledDate)
+        this.loadKitchenHint()
+      }
+    )
   },
 
   async loadKitchenHint() {
@@ -454,7 +499,10 @@ Page({
       return
     }
     const meal = e.currentTarget.dataset.meal as MealId
-    if (meal === this.data.meal) {
+    if (
+      meal === this.data.meal ||
+      !MEALS.some(item => item.id === meal)
+    ) {
       return
     }
     this._slotInvalid = {}
@@ -494,7 +542,15 @@ Page({
     if (this.data.submitting) {
       return
     }
-    const date = e.detail.value
+    const date = String((e && e.detail && e.detail.value) || '')
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      date < this.data.todayDate ||
+      date > this.data.maxDate ||
+      date === this.data.scheduledDate
+    ) {
+      return
+    }
     this.newRequestId()
     this._slotInvalid = {}
     const lines = buildLines(this.data.meal, date)
@@ -663,6 +719,16 @@ Page({
     if (this.data.submitting || !this.data.lines.length) {
       return
     }
+    // 跨零点后原定「今天」已经变成昨天：先切到今天并让用户确认，避免拿旧日期硬提交
+    const todayNow = dateInputString()
+    if (this.data.scheduledDate < todayNow) {
+      this.syncTodayRollover()
+      wx.showToast({ title: '日期变了，确认后再提交', icon: 'none' })
+      return
+    }
+    if (todayNow !== this.data.todayDate) {
+      this.syncTodayRollover()
+    }
     if (this.data.slotChecking) {
       wx.showToast({ title: '正在确认这一餐的供应', icon: 'none' })
       return
@@ -709,7 +775,13 @@ Page({
     const lines = this.data.lines
     const total = this.data.total
     const scheduledDate = this.data.scheduledDate
-    const expectedTime = this.data.timeOptions[this.data.timeIndex]
+    const now = new Date()
+    const expectedTime = resolveExpectedTime(
+      scheduledDate,
+      this.data.todayDate,
+      this.data.timeOptions[this.data.timeIndex] || '尽快',
+      now.getHours() * 60 + now.getMinutes()
+    )
     const note = this.data.note.trim()
     const address = this.data.address.trim()
     const requestId = this._requestId
