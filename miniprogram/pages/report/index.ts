@@ -11,6 +11,7 @@ import {
 import { ordersToCsv } from '../../utils/orders-csv'
 import { dateInputString } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
+import { getPixelRatio } from '../../utils/system'
 
 interface BarView {
   date: string
@@ -696,7 +697,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = Math.max(700, 220 + rows.length * 78 + 180)
       canvas.width = width * dpr

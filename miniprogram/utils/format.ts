@@ -92,3 +92,11 @@ export function itemSummary(names: string[]): string {
   if (!names.length) return ''
   return names.length > 1 ? `${names[0]} 等 ${names.length} 样` : names[0]
 }
+
+// 秒数格式化为 mm:ss（超过 99 分钟时分钟位自然增长）
+export function formatElapsed(seconds: number): string {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const minutes = String(Math.floor(total / 60)).padStart(2, '0')
+  const rest = String(total % 60).padStart(2, '0')
+  return `${minutes}:${rest}`
+}

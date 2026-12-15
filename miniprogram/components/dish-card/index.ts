@@ -50,8 +50,9 @@ Component({
     },
 
     onRecipe() {
-      if (this.data.dish && this.data.dish.recipe) {
-        this.triggerEvent('recipe', { dish: this.data.dish })
+      const dish: any = this.data.dish
+      if (dish && (dish.recipe || dish.hasRecipe)) {
+        this.triggerEvent('recipe', { dish })
       }
     }
   }

@@ -1,4 +1,5 @@
 import { CLOUD_ENV, USE_CLOUD } from './config'
+import { getWindowInfoSafe } from './utils/system'
 
 App({
   globalData: {
@@ -8,7 +9,7 @@ App({
 
   onLaunch() {
     try {
-      const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
+      const info = getWindowInfoSafe()
       this.globalData.statusBarHeight = info.statusBarHeight || 20
     } catch (e) {
       // 保持默认值即可

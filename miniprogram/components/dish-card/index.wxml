@@ -22,7 +22,7 @@
     <view class="name-row">
       <view class="name">{{dish.name}}</view>
       <view
-        wx:if="{{dish.recipe}}"
+        wx:if="{{dish.recipe || dish.hasRecipe}}"
         class="recipe-pill"
         catchtap="onRecipe"
       >做法</view>

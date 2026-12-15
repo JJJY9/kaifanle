@@ -1,5 +1,6 @@
 import { favorites } from '../../store/favorites'
 import { roundMoney } from '../../utils/format'
+import { getWindowInfoSafe } from '../../utils/system'
 
 Component({
   properties: {
@@ -47,9 +48,7 @@ Component({
     measureBody() {
       let height = 0
       try {
-        const info: any = wx.getWindowInfo
-          ? wx.getWindowInfo()
-          : wx.getSystemInfoSync()
+        const info: any = getWindowInfoSafe()
         height = Number(info.windowHeight || info.screenHeight || 0)
       } catch (e) {
         height = 0

@@ -8,6 +8,7 @@ import type {
 import { getBusiness, getDishes, getMe, getMySpecialDays, getOrders, getWeekMenus } from '../../services/api'
 import { MEALS } from '../../utils/constants'
 import { dateInputString, dateLabel } from '../../utils/format'
+import { getPixelRatio } from '../../utils/system'
 
 interface DishChip {
   id: string
@@ -479,7 +480,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 1120
       canvas.width = width * dpr

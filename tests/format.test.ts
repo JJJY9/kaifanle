@@ -4,6 +4,7 @@ import {
   dateInputString,
   dateLabel,
   formatDate,
+  formatElapsed,
   formatPrice,
   formatTime,
   itemSummary,
@@ -101,4 +102,18 @@ test('itemSummary 汇总菜名', () => {
   assert.equal(itemSummary([]), '')
   assert.equal(itemSummary(['红烧肉']), '红烧肉')
   assert.equal(itemSummary(['红烧肉', '米饭']), '红烧肉 等 2 样')
+})
+
+test('formatElapsed 秒数转 mm:ss', () => {
+  assert.equal(formatElapsed(0), '00:00')
+  assert.equal(formatElapsed(9), '00:09')
+  assert.equal(formatElapsed(60), '01:00')
+  assert.equal(formatElapsed(125), '02:05')
+  assert.equal(formatElapsed(5999), '99:59')
+  // 超过 99 分钟分钟位继续增长
+  assert.equal(formatElapsed(6000), '100:00')
+  // 异常输入兜底
+  assert.equal(formatElapsed(-5), '00:00')
+  assert.equal(formatElapsed(NaN), '00:00')
+  assert.equal(formatElapsed(undefined as any), '00:00')
 })

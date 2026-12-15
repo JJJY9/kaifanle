@@ -29,6 +29,7 @@ import { formatTime, itemSummary, dateLabel, dateInputString, formatDate, roundM
 import { orderReceiptLines, receiptText } from '../../utils/receipt'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { TEMPLATE_NEW_ORDER } from '../../config'
+import { getPixelRatio } from '../../utils/system'
 
 const REPLY_PHRASES = [
   '谢谢喜欢，下次多加点',
@@ -2694,7 +2695,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 800
       canvas.width = width * dpr
@@ -2856,7 +2857,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 900
       canvas.width = width * dpr

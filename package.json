@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc -p tsconfig.lint.json",
     "build": "node scripts/build.js",
-    "test": "tsc -p tsconfig.test.json && node --test .test-build/tests/format.test.js .test-build/tests/wait.test.js .test-build/tests/orders-csv.test.js .test-build/tests/order-rules.test.js .test-build/tests/store.test.js .test-build/tests/receipt.test.js .test-build/tests/demo-stats.test.js .test-build/tests/canvas-text.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .test-build/tests/format.test.js .test-build/tests/wait.test.js .test-build/tests/orders-csv.test.js .test-build/tests/order-rules.test.js .test-build/tests/store.test.js .test-build/tests/receipt.test.js .test-build/tests/demo-stats.test.js .test-build/tests/canvas-text.test.js .test-build/tests/dish-view.test.js .test-build/tests/system.test.js"
   },
   "devDependencies": {
     "miniprogram-automator": "^0.13.0",

@@ -1,6 +1,7 @@
 import { getMyStats, getOrdersPage } from '../../services/api'
 import { dateInputString } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
+import { getPixelRatio } from '../../utils/system'
 
 interface FootprintDish {
   name: string
@@ -267,7 +268,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 800
       canvas.width = width * dpr

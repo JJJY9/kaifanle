@@ -18,6 +18,7 @@ import {
   roundMoney
 } from '../../utils/format'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
+import { getPixelRatio } from '../../utils/system'
 
 const FLOW: OrderStatus[] = [
   'pending',
@@ -503,8 +504,20 @@ Page({
       })
       tempFilePath =
         res.tempFiles && res.tempFiles[0] ? res.tempFiles[0].tempFilePath : ''
-    } catch (e) {
-      return
+    } catch (e: any) {
+      if (e && e.errMsg && e.errMsg.indexOf('cancel') > -1) {
+        return
+      }
+      try {
+        const res: any = await wx.chooseImage({
+          count: 1,
+          sizeType: ['compressed'],
+          sourceType: ['album', 'camera']
+        })
+        tempFilePath = (res.tempFilePaths && res.tempFilePaths[0]) || ''
+      } catch (err) {
+        return
+      }
     }
     if (!tempFilePath) {
       return
@@ -905,7 +918,7 @@ Page({
         ? `含：${allergenList.join('、')}`
         : ''
       this.setData({ receiptAllergenText })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = Math.max(
         780,

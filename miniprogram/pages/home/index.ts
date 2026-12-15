@@ -32,6 +32,8 @@ import {
 import { MAX_LINE_QTY, addBlockedReason } from '../../utils/order-rules'
 import { addOrderToCart } from '../../utils/reorder'
 import { sameDayWaitText } from '../../utils/wait'
+import { toDishCardView, toDishCardViews } from '../../utils/dish-view'
+import type { DishCardView } from '../../utils/dish-view'
 
 const LAST_MEAL_KEY = 'kfl_last_meal_v1'
 
@@ -70,7 +72,7 @@ function menuDateText(date: string, today: string): string {
 }
 
 interface Section extends Category {
-  dishes: Dish[]
+  dishes: DishCardView[]
 }
 
 const SEARCH_HISTORY_KEY = 'kfl_search_history_v1'
@@ -111,7 +113,7 @@ Page({
     menuDateLabel: '今天',
     deadlineText: '',
     busyText: '',
-    hero: null as Dish | null,
+    hero: null as DishCardView | null,
     heroTag: '今日推荐',
     heroImageFailed: false,
     sections: [] as Section[],
@@ -134,8 +136,8 @@ Page({
     noticeExpanded: false,
     recommendText: '今日推荐',
     keyword: '',
-    searchResults: [] as Dish[],
-    searchSuggestions: [] as Dish[],
+    searchResults: [] as DishCardView[],
+    searchSuggestions: [] as DishCardView[],
     searchHistory: [] as string[],
     emptyDesc: '换个餐次看看，或者去许愿池点个菜',
     emptyAction: '',
@@ -794,15 +796,17 @@ Page({
     const sections = this._categories
       .map(category => ({
         ...category,
-        dishes: pool
-          .filter(dish => dish.categoryId === category.id)
-          .sort((a, b) => {
-            // 卖完的菜排到分类末尾，别挡着能点的
-            const rank = (dish: Dish) =>
-              dish.status === 'soldout' || dish.stock === 0 ? 1 : 0
-            return rank(a) - rank(b)
-          })
-          .map(dish => ({ ...dish, favorite: favorites.has(dish.id) }))
+        dishes: toDishCardViews(
+          pool
+            .filter(dish => dish.categoryId === category.id)
+            .sort((a, b) => {
+              // 卖完的菜排到分类末尾，别挡着能点的
+              const rank = (dish: Dish) =>
+                dish.status === 'soldout' || dish.stock === 0 ? 1 : 0
+              return rank(a) - rank(b)
+            }),
+          id => favorites.has(id)
+        )
       }))
       .filter(section => section.dishes.length > 0)
     const favoriteHero = pool.find(dish => favorites.has(dish.id))
@@ -825,11 +829,14 @@ Page({
               heroCandidates.length
           ]
         : null
-    const hero =
+    const heroDish =
       favoriteHero ||
       (recommended.length === 1 ? recommended[0] : rotatingHero) ||
       pool[0] ||
       null
+    const hero = heroDish
+      ? toDishCardView(heroDish, favorites.has(heroDish.id))
+      : null
     const empty = sections.length === 0
     const spiceEmpty = empty && activeSpice !== 'all'
     const tagEmpty = empty && activeTag !== 'all'
@@ -1303,7 +1310,7 @@ Page({
     wx.navigateTo({ url: '/pages/wishes/index' })
   },
 
-  filterDishes(keyword: string): Dish[] {
+  filterDishes(keyword: string): DishCardView[] {
     const kw = String(keyword || '')
       .trim()
       .toLowerCase()
@@ -1322,7 +1329,7 @@ Page({
       : pool
     const spice = this.data.spiceFilter
     const tag = this.data.tagFilter
-    return availablePool.filter(dish => {
+    const matched = availablePool.filter(dish => {
       if (spice !== 'all') {
         const levels =
           dish.spicyLevels && dish.spicyLevels.length
@@ -1349,10 +1356,10 @@ Page({
         .toLowerCase()
       return haystack.indexOf(kw) > -1
     })
-      .map(dish => ({ ...dish, favorite: favorites.has(dish.id) }))
+    return toDishCardViews(matched, id => favorites.has(id))
   },
 
-  suggestDishes(keyword: string): Dish[] {
+  suggestDishes(keyword: string): DishCardView[] {
     const kw = String(keyword || '')
       .trim()
       .toLowerCase()
@@ -1391,7 +1398,10 @@ Page({
       .filter(item => item.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3)
-    return ranked.map(item => item.dish)
+    return toDishCardViews(
+      ranked.map(item => item.dish),
+      id => favorites.has(id)
+    )
   },
 
   onSearchInput(e: any) {
@@ -1552,8 +1562,9 @@ Page({
     const currentId = this.data.hero && this.data.hero.id
     let index = list.findIndex(dish => dish.id === currentId)
     index = (index + 1) % list.length
+    const next = list[index]
     this.setData({
-      hero: list[index],
+      hero: toDishCardView(next, favorites.has(next.id)),
       heroImageFailed: false,
       heroTag: this.data.recommendText || '今日推荐'
     })
@@ -1563,13 +1574,26 @@ Page({
     this.setData({ heroImageFailed: true })
   },
 
-  quickAdd(dish: Dish | null) {
+  // 列表只传渲染用的精简菜品，动作前按 id 回查完整数据（做法/加料/过敏原等）
+  resolveDish(dish: any): Dish | null {
     if (!dish) {
+      return null
+    }
+    const id = dish.id
+    const full = id
+      ? (this._available || []).find(item => item.id === id)
+      : null
+    return full || dish
+  },
+
+  quickAdd(dish: Dish | DishCardView | null) {
+    const target = this.resolveDish(dish)
+    if (!target) {
       return
     }
     const slot = this.currentSlot()
     const blocked = addBlockedReason(
-      dish,
+      target,
       this._available,
       this._loadedSlot,
       `${slot.meal}|${slot.date}`
@@ -1579,16 +1603,16 @@ Page({
       return
     }
     if (
-      (dish.spicyLevels && dish.spicyLevels.length) ||
-      (dish.addons && dish.addons.length)
+      (target.spicyLevels && target.spicyLevels.length) ||
+      (target.addons && target.addons.length)
     ) {
-      this.openSku(dish)
+      this.openSku(target)
       return
     }
     const key = cartLineKey({
       date: slot.date,
       meal: slot.meal,
-      dishId: dish.id,
+      dishId: target.id,
       specs: [],
       note: ''
     })
@@ -1604,13 +1628,13 @@ Page({
       key: '',
       meal: slot.meal,
       date: slot.date,
-      dishId: dish.id,
-      name: dish.name,
-      price: dish.price,
+      dishId: target.id,
+      name: target.name,
+      price: target.price,
       qty: 1,
       specs: [],
       note: '',
-      color: dish.color
+      color: target.color
     })
     wx.showToast({ title: '已加购', icon: 'none' })
   },
@@ -1626,13 +1650,14 @@ Page({
     }
   },
 
-  openSku(dish: Dish | null) {
-    if (!dish) {
+  openSku(dish: Dish | DishCardView | null) {
+    const target = this.resolveDish(dish)
+    if (!target) {
       return
     }
     const slot = this.currentSlot()
     const blocked = addBlockedReason(
-      dish,
+      target,
       this._available,
       this._loadedSlot,
       `${slot.meal}|${slot.date}`
@@ -1641,7 +1666,7 @@ Page({
       wx.showToast({ title: blocked, icon: 'none' })
       return
     }
-    this.setData({ activeDish: dish, skuVisible: true })
+    this.setData({ activeDish: target, skuVisible: true })
     this.setTabBarHidden(true)
   },
 

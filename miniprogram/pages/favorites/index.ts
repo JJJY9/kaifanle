@@ -5,6 +5,7 @@ import { getLastEatenMap, eatenText } from '../../store/eaten'
 import { formatDate } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { fitTextByWidth } from '../../utils/canvas-text'
+import { getPixelRatio } from '../../utils/system'
 
 const POSTER_THEMES = [
   { name: '樱花粉', header: '#FF5C8A', row: '#FFF7DA', accent: '#FF6B35' },
@@ -437,7 +438,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 1080
       canvas.width = width * dpr

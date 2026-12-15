@@ -13,6 +13,8 @@
     "miniprogram/utils/order-rules.ts",
     "miniprogram/utils/receipt.ts",
     "miniprogram/utils/canvas-text.ts",
+    "miniprogram/utils/dish-view.ts",
+    "miniprogram/utils/system.ts",
     "miniprogram/utils/dish-emoji.ts",
     "miniprogram/utils/dish-art-map.ts",
     "miniprogram/store/cart.ts",

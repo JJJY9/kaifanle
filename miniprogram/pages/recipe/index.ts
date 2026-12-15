@@ -1,10 +1,11 @@
 import { getDish, getDishStats, getDishes, getMe } from '../../services/api'
 import { favorites } from '../../store/favorites'
 import { cart } from '../../store/cart'
-import { currentMeal, dateInputString, dateLabel } from '../../utils/format'
+import { currentMeal, dateInputString, dateLabel, formatElapsed } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { fitTextByWidth } from '../../utils/canvas-text'
 import { clampLineQty, MAX_LINE_QTY } from '../../utils/order-rules'
+import { getPixelRatio } from '../../utils/system'
 
 const STEP_PROGRESS_KEY = 'kfl_recipe_steps_v1'
 const INGREDIENT_PROGRESS_KEY = 'kfl_recipe_ingredients_v1'
@@ -88,6 +89,7 @@ Page({
   _cookTimer: null as any,
   _cookStepSeconds: 0,
   _cookTotalSeconds: 0,
+  _visible: true,
   _favUnsub: null as null | (() => void),
 
   onLoad(options: any) {
@@ -125,9 +127,20 @@ Page({
   },
 
   onShow() {
+    this._visible = true
     if (this.dishId) {
       this.setData({ favorite: favorites.has(this.dishId) })
     }
+    // 隐藏期间计时器仍在累计秒数但不 setData，回来时补一帧显示
+    if (this.data.cookMode && this._cookTimer) {
+      this.setData({
+        cookElapsedText: formatElapsed(this._cookStepSeconds)
+      })
+    }
+  },
+
+  onHide() {
+    this._visible = false
   },
 
   async load() {
@@ -307,10 +320,12 @@ Page({
     this.setData({ cookElapsedText: '00:00' })
     this._cookTimer = setInterval(() => {
       this._cookStepSeconds += 1
-      const seconds = this._cookStepSeconds
-      const minutes = String(Math.floor(seconds / 60)).padStart(2, '0')
-      const rest = String(seconds % 60).padStart(2, '0')
-      this.setData({ cookElapsedText: `${minutes}:${rest}` })
+      if (!this._visible) {
+        return
+      }
+      this.setData({
+        cookElapsedText: formatElapsed(this._cookStepSeconds)
+      })
     }, 1000)
   },
 
@@ -621,7 +636,7 @@ Page({
             }
           })
       })
-      const dpr = (wx.getWindowInfo && wx.getWindowInfo().pixelRatio) || 2
+      const dpr = getPixelRatio()
       const width = 600
       const height = 900
       canvas.width = width * dpr
