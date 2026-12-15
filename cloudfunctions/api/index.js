@@ -1247,12 +1247,16 @@ async function getStats(openid) {
         (order.scheduledDate || chinaDateString(order.createdAt)) === todayKey
     )
   const active = today.filter(order => order.status !== 'cancelled')
-  const revenue = active.reduce((sum, order) => sum + Number(order.amount || 0), 0)
+  const revenue = active.reduce(
+    (sum, order) => sum + (Number(order.amount) || 0),
+    0
+  )
   const completed = today.filter(order => order.status === 'completed').length
   const dishCount = {}
   active.forEach(order => {
     ;(order.items || []).forEach(item => {
-      dishCount[item.name] = (dishCount[item.name] || 0) + Number(item.qty || 0)
+      dishCount[item.name] =
+        (dishCount[item.name] || 0) + (Number(item.qty) || 0)
     })
   })
   const top = Object.keys(dishCount)
@@ -1317,10 +1321,11 @@ function chinaStartOfWeek() {
 async function getStockLogs(payload, openid) {
   await requireAdmin(openid)
   const dishId = String((payload && payload.dishId) || '')
-  const limit = Math.min(
-    50,
-    Math.max(1, Number((payload && payload.limit) || 10))
-  )
+  const rawLimit = Number(payload && payload.limit)
+  const limit =
+    isFinite(rawLimit) && rawLimit > 0
+      ? Math.max(1, Math.min(50, Math.floor(rawLimit)))
+      : 10
   try {
     let query = db.collection('stock_logs')
     if (dishId) {
@@ -1329,8 +1334,11 @@ async function getStockLogs(payload, openid) {
     const res = await query.orderBy('createdAt', 'desc').limit(limit).get()
     return (res.data || []).map(withId)
   } catch (e) {
-    // 集合还没建立时返回空
-    return []
+    // 集合还没建立时返回空；其它读取错误（额度/网络）上抛，别把失败当成「没有记录」
+    if (isMissingDocError(e)) {
+      return []
+    }
+    throw e
   }
 }
 
@@ -1364,14 +1372,14 @@ async function getDishStats(payload) {
     ;(order.items || []).forEach(item => {
       if (item.dishId === dishId) {
         matched = true
-        qty += Number(item.qty || 0)
+        qty += Number(item.qty) || 0
       }
     })
     if (!matched) {
       return
     }
     orders++
-    lastAt = Math.max(lastAt, Number(order.createdAt || 0))
+    lastAt = Math.max(lastAt, Number(order.createdAt) || 0)
     const rating = Number(order.rating)
     if ([1, 2, 3].indexOf(rating) > -1) {
       ratedCount++
@@ -1491,7 +1499,7 @@ async function getDishSales(payload, openid) {
     let matched = 0
     ;(order.items || []).forEach(item => {
       if (item.name === name) {
-        const count = Number(item.qty || 0)
+        const count = Number(item.qty) || 0
         qty += count
         matched += count
       }
@@ -1832,8 +1840,11 @@ async function getKitchenReport(payload, openid) {
 async function getMyStats(openid) {
   const start = chinaStartOfMonth()
   const weekStart = chinaStartOfWeek()
+  const todayKey = chinaDateString()
+  const weekStartKey = chinaDateString(weekStart)
   // 预订单最多提前 7 天，月窗口前移覆盖「上个月下单、这个月吃」的单
   const monthWindowStart = start - 7 * 24 * 60 * 60 * 1000
+  const weekWindowStart = weekStart - 7 * 24 * 60 * 60 * 1000
   const [allRes, cancelledRes, monthRes, weekRes] = await Promise.all([
     db.collection('orders').where({ _openid: openid }).count(),
     db
@@ -1847,29 +1858,34 @@ async function getMyStats(openid) {
       .get(),
     db
       .collection('orders')
-      .where({ _openid: openid, createdAt: _.gte(weekStart) })
-      .limit(100)
+      .where({ _openid: openid, createdAt: _.gte(weekWindowStart) })
+      .limit(300)
       .get()
   ])
-  const todayKey = chinaDateString()
   const monthPrefix = todayKey.slice(0, 7)
+  const effectiveDate = order =>
+    String(order.scheduledDate || chinaDateString(order.createdAt))
   const monthOrders = monthRes.data.filter(order => {
     if (order.status === 'cancelled') {
       return false
     }
     // 与干饭足迹同口径：按用餐日期归月
-    const date = String(
-      order.scheduledDate || chinaDateString(order.createdAt)
-    )
+    const date = effectiveDate(order)
     return date.slice(0, 7) === monthPrefix && date <= todayKey
   })
-  const weekOrders = (weekRes.data || []).filter(
-    order => order.status === 'completed'
-  )
+  // 本周小结同样按用餐日期归周：周日晚上订的周一早餐也算本周
+  const weekOrders = (weekRes.data || []).filter(order => {
+    if (order.status !== 'completed') {
+      return false
+    }
+    const date = effectiveDate(order)
+    return date >= weekStartKey && date <= todayKey
+  })
   const dishCount = {}
   monthOrders.forEach(order => {
     ;(order.items || []).forEach(item => {
-      dishCount[item.name] = (dishCount[item.name] || 0) + Number(item.qty || 0)
+      dishCount[item.name] =
+        (dishCount[item.name] || 0) + (Number(item.qty) || 0)
     })
   })
   const favorite =
@@ -1879,7 +1895,7 @@ async function getMyStats(openid) {
   weekOrders.forEach(order => {
     ;(order.items || []).forEach(item => {
       weekDishCount[item.name] =
-        (weekDishCount[item.name] || 0) + Number(item.qty || 0)
+        (weekDishCount[item.name] || 0) + (Number(item.qty) || 0)
     })
   })
   const weekFavorite =
@@ -1891,14 +1907,14 @@ async function getMyStats(openid) {
     month: monthOrders.length,
     monthSpend: Number(
       monthOrders
-        .reduce((sum, order) => sum + Number(order.amount || 0), 0)
+        .reduce((sum, order) => sum + (Number(order.amount) || 0), 0)
         .toFixed(2)
     ),
     favorite,
     week: weekOrders.length,
     weekSpend: Number(
       weekOrders
-        .reduce((sum, order) => sum + Number(order.amount || 0), 0)
+        .reduce((sum, order) => sum + (Number(order.amount) || 0), 0)
         .toFixed(2)
     ),
     weekFavorite,
@@ -2951,15 +2967,24 @@ async function getMyActiveOrder(openid) {
 
 // 首页提醒：已完成但还没评价的订单数
 async function getMyPendingReviewCount(openid) {
-  const res = await db
-    .collection('orders')
-    .where({ _openid: openid, status: 'completed' })
-    .limit(100)
-    .get()
-  const count = (res.data || []).filter(
-    order => [1, 2, 3].indexOf(Number(order.rating)) === -1
-  ).length
-  return { count }
+  // 用计数相减代替 limit(100) 拉列表：老顾客已完成单超过 100 条时不再漏算
+  const [allRes, ratedRes] = await Promise.all([
+    db
+      .collection('orders')
+      .where({ _openid: openid, status: 'completed' })
+      .count(),
+    db
+      .collection('orders')
+      .where({
+        _openid: openid,
+        status: 'completed',
+        rating: _.in([1, 2, 3])
+      })
+      .count()
+  ])
+  const total = Number(allRes.total || 0)
+  const rated = Number(ratedRes.total || 0)
+  return { count: Math.max(0, total - rated) }
 }
 
 // 厨房轮询专用：只取未完成订单，减少每次刷新读取的文档数
@@ -3273,7 +3298,6 @@ async function createOrder(payload, openid) {
       adminUnread: 0,
       urgedAt: 0,
       urgeCount: 0,
-      urgeBucket: 0,
       timeline: [{ status: 'pending', title: STEP_TITLES.pending, time: now }],
       createdAt: now
     }
@@ -3647,20 +3671,31 @@ async function urgeOrder(payload, openid) {
     throw new Error('这一单不用催啦')
   }
   const now = Date.now()
-  // 5 分钟冷却桶：条件更新保证并发催单只会成功一次
-  const urgeBucket = Math.floor(now / (5 * 60 * 1000))
+  const lastUrge = Number(order.urgedAt || 0)
+  if (lastUrge > 0 && now - lastUrge < 5 * 60 * 1000) {
+    throw new Error('刚催过啦，掌勺人正在忙')
+  }
+  // 以读到的 urgedAt 做 CAS 条件更新：并发催单只会成功一次；
+  // 冷却按真实时间差计算，不受整 5 分钟时间桶边界影响
+  const casCond =
+    order.urgedAt === undefined
+      ? { urgedAt: _.exists(false) }
+      : { urgedAt: order.urgedAt }
   const upd = await db
     .collection('orders')
-    .where({
-      _id: payload.id,
-      status: _.in(['pending', 'accepted', 'cooking']),
-      urgeBucket: _.neq(urgeBucket)
-    })
+    .where(
+      Object.assign(
+        {
+          _id: payload.id,
+          status: _.in(['pending', 'accepted', 'cooking'])
+        },
+        casCond
+      )
+    )
     .update({
       data: {
         urgedAt: now,
-        urgeCount: _.inc(1),
-        urgeBucket
+        urgeCount: _.inc(1)
       }
     })
   if (!upd.stats || upd.stats.updated !== 1) {
@@ -3669,7 +3704,6 @@ async function urgeOrder(payload, openid) {
   return withId(
     Object.assign({}, order, {
       urgedAt: now,
-      urgeBucket,
       urgeCount: Number(order.urgeCount || 0) + 1
     })
   )

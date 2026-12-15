@@ -2876,11 +2876,15 @@ export async function getMyStats(): Promise<MyStats> {
     now.getDate()
   )
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
-  const weekly = valid.filter(
-    order =>
-      order.status === 'completed' &&
-      Number(order.createdAt) >= weekStart.getTime()
-  )
+  const weekStartKey = dateInputString(weekStart)
+  // 本周小结按用餐日期归周：周日晚上订的周一早餐也算本周
+  const weekly = valid.filter(order => {
+    if (order.status !== 'completed') {
+      return false
+    }
+    const date = effectiveDate(order)
+    return date >= weekStartKey && date <= todayKey
+  })
   const weekDishCount: Record<string, number> = {}
   weekly.forEach(order => {
     order.items.forEach(item => {

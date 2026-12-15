@@ -937,6 +937,32 @@ async function run() {
   res = await call('getMyPendingReviewCount', {}, 'admin-openid')
   assert.strictEqual(res.data.count, 0)
 
+  // 已完成单超过 100 条时仍统计全部待评价（旧实现只取前 100 条会漏算）
+  for (let i = 0; i < 110; i++) {
+    ensure('orders').set(`pm-rated-${i}`, {
+      _openid: 'pm-openid',
+      status: 'completed',
+      rating: 3,
+      items: []
+    })
+  }
+  for (let i = 0; i < 10; i++) {
+    ensure('orders').set(`pm-unrated-${i}`, {
+      _openid: 'pm-openid',
+      status: 'completed',
+      items: []
+    })
+  }
+  res = await call('getMyPendingReviewCount', {}, 'pm-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.count, 10)
+  for (let i = 0; i < 110; i++) {
+    ensure('orders').delete(`pm-rated-${i}`)
+  }
+  for (let i = 0; i < 10; i++) {
+    ensure('orders').delete(`pm-unrated-${i}`)
+  }
+
   // 回复评价：已完成但还没评分时不能回复，也不能写库
   res = await call(
     'replyRating',
@@ -1398,6 +1424,23 @@ async function run() {
   res = await call('urgeOrder', { id: order2.data.id }, 'admin-openid')
   assert.strictEqual(res.ok, false)
 
+  // 冷却按真实 5 分钟时间差算：刚在上一时间桶里催过 10 秒仍被拦；
+  // 同一时间桶里已过 6 分钟则允许再催（旧实现只看整 5 分钟桶号会误判）
+  const urgeDoc = ensure('orders').get(order2.data.id)
+  const bucketNow = Math.floor(Date.now() / (5 * 60 * 1000))
+  urgeDoc.urgedAt = Date.now() - 10 * 1000
+  urgeDoc.urgeBucket = bucketNow - 1
+  res = await call('urgeOrder', { id: order2.data.id }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('刚催过') > -1)
+  urgeDoc.urgedAt = Date.now() - 6 * 60 * 1000
+  urgeDoc.urgeBucket = bucketNow
+  res = await call('urgeOrder', { id: order2.data.id }, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.urgeCount, 2)
+  res = await call('urgeOrder', { id: order2.data.id }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+
   res = await call('cancelOrder', { id: order2.data.id }, 'stranger-openid')
   assert.strictEqual(res.ok, false)
 
@@ -1609,6 +1652,49 @@ async function run() {
   assert.strictEqual(typeof res.data.week, 'number')
   assert.strictEqual(typeof res.data.weekSpend, 'number')
   assert.strictEqual(typeof res.data.weekFavorite, 'string')
+
+  // 本周小结按用餐日期归周：周日晚订的周一单计入，未来预订单与已取消单不计
+  {
+    const todayStr = chinaDate(0)
+    const weekDay = new Date(todayStr + 'T00:00:00Z').getUTCDay()
+    const weekOffset = (weekDay + 6) % 7
+    const weekStartStr = chinaDate(-weekOffset)
+    const weekStartTs = Date.parse(weekStartStr + 'T00:00:00+08:00')
+    ensure('orders').set('week-sun-1', {
+      _openid: 'week-openid',
+      status: 'completed',
+      scheduledDate: weekStartStr,
+      createdAt: weekStartTs - 60 * 60 * 1000,
+      amount: 20,
+      items: [{ dishId: 'd01', name: '周日晚订的饭', qty: 2 }]
+    })
+    ensure('orders').set('week-future-1', {
+      _openid: 'week-openid',
+      status: 'completed',
+      scheduledDate: chinaDate(1),
+      createdAt: Date.now(),
+      amount: 30,
+      items: [{ dishId: 'd01', name: '明天的饭', qty: 1 }]
+    })
+    ensure('orders').set('week-cancelled-1', {
+      _openid: 'week-openid',
+      status: 'cancelled',
+      scheduledDate: todayStr,
+      createdAt: Date.now(),
+      amount: 40,
+      items: [{ dishId: 'd01', name: '取消的饭', qty: 1 }]
+    })
+    res = await call('getMyStats', {}, 'week-openid')
+    assert.strictEqual(res.ok, true)
+    assert.strictEqual(res.data.week, 1)
+    assert.strictEqual(res.data.weekSpend, 20)
+    assert.strictEqual(res.data.weekFavorite, '周日晚订的饭')
+    assert.strictEqual(res.data.weekFavoriteQty, 2)
+    assert.strictEqual(res.data.total, 2)
+    ensure('orders').delete('week-sun-1')
+    ensure('orders').delete('week-future-1')
+    ensure('orders').delete('week-cancelled-1')
+  }
 
   // 许愿池
   res = await call('createWish', { content: '想吃火锅' }, 'girl-openid')
@@ -3560,6 +3646,34 @@ async function run() {
     'girl-openid'
   )
   assert.strictEqual(res.ok, false)
+  // 读取异常要上抛（不再吞成空数组），只有集合缺失才返回空；非法 limit 走默认值
+  beforeQueryGet = () => {
+    throw new Error('request:fail timeout')
+  }
+  res = await call(
+    'getStockLogs',
+    { dishId: stockDish.data.id },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('timeout') > -1)
+  beforeQueryGet = () => {
+    throw new Error('DATABASE_COLLECTION_NOT_EXIST')
+  }
+  res = await call(
+    'getStockLogs',
+    { dishId: stockDish.data.id },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data, [])
+  beforeQueryGet = null
+  res = await call(
+    'getStockLogs',
+    { dishId: stockDish.data.id, limit: 'abc' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
   await call('deleteDish', { id: stockDish.data.id }, 'admin-openid')
 
   // 厨房一键接单：管理员专属，只处理今天及逾期的待接单
