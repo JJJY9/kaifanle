@@ -8,7 +8,7 @@ const SYNC_DEBOUNCE = 1200
 const SYNC_PULL_TTL = 60 * 1000
 const SYNC_TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000
 
-interface EatenState {
+export interface EatenState {
   map: Record<string, number>
   ops: Record<string, number>
   removed: Record<string, number>
@@ -19,6 +19,7 @@ let metaLoaded = false
 let lastPullAt = 0
 let syncTimer: any = null
 let pushing = false
+let pendingPush = false
 
 function readSyncMeta() {
   if (metaLoaded) {
@@ -72,7 +73,7 @@ function state(): EatenState {
   }
 }
 
-function mergeEatenState(
+export function mergeEatenState(
   a: Partial<EatenState> | null,
   b: Partial<EatenState> | null
 ): EatenState {
@@ -149,7 +150,7 @@ function mergeEatenState(
   return { map, ops, removed }
 }
 
-function sameEatenState(a: EatenState, b: EatenState): boolean {
+export function sameEatenState(a: EatenState, b: EatenState): boolean {
   const keys = ['map', 'ops', 'removed'] as const
   for (const field of keys) {
     const aKeys = Object.keys(a[field])
@@ -187,10 +188,12 @@ function scheduleSync() {
   }, SYNC_DEBOUNCE)
 }
 
-async function pushEaten(strict = false) {
+async function pushEaten(strict = false): Promise<boolean> {
   if (pushing) {
     if (!strict) {
-      return
+      // 正在推送时本地又有改动：记下来，等当前推送结束立刻补推
+      pendingPush = true
+      return false
     }
     for (let i = 0; i < 40 && pushing; i++) {
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -201,6 +204,7 @@ async function pushEaten(strict = false) {
   }
   pushing = true
   readSyncMeta()
+  let localChanged = false
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       const local = state()
@@ -212,40 +216,51 @@ async function pushEaten(strict = false) {
         baseUpdatedAt: syncedAt
       })
       if (!res) {
-        return
+        return localChanged
       }
       const remoteState: EatenState = {
         map: Object.assign({}, res.map || {}),
         ops: Object.assign({}, res.ops || {}),
         removed: Object.assign({}, res.removed || {})
       }
+      const before = state()
+      const merged = mergeEatenState(before, remoteState)
+      if (!sameEatenState(merged, before)) {
+        localChanged = true
+      }
       if (res.conflict) {
-        const merged = mergeEatenState(state(), remoteState)
         syncedAt = Number(res.updatedAt || 0)
         persist(merged)
         continue
       }
-      const merged = mergeEatenState(state(), remoteState)
       syncedAt = Number(res.updatedAt || 0)
       persist(merged)
       if (sameEatenState(merged, remoteState)) {
-        return
+        return localChanged
       }
       // 推送期间本地又有改动，继续把新改动推上去
     }
+    return localChanged
   } catch (e) {
     // 推送失败时保留本地，下次改动再试
     if (strict) {
       throw e
     }
+    return localChanged
   } finally {
     pushing = false
+    if (pendingPush) {
+      pendingPush = false
+      pushEaten().catch(() => {})
+    }
   }
 }
 
 export function recordEaten(dishIds: string[], at: number = Date.now()) {
   const current = state()
   const now = Date.now()
+  const rawAt = Number(at)
+  const mealAt = Number.isFinite(rawAt) && rawAt > 0 ? rawAt : now
   let changed = false
   ;(dishIds || []).forEach(id => {
     const key = String(id || '').trim()
@@ -254,12 +269,19 @@ export function recordEaten(dishIds: string[], at: number = Date.now()) {
     }
     const existing = Number(current.map[key] || 0)
     // 未来餐期不覆盖今天或更早的真实记录
-    if (at > now && existing && existing <= now) {
+    if (mealAt > now && existing && existing <= now) {
       return
     }
-    current.map[key] = at
-    current.ops[key] = now
-    delete current.removed[`${key}@${at}`]
+    // 操作时间戳必须严格大于旧记录与墓碑，同一毫秒内先删后记才不会被合并丢掉
+    const op = Math.max(
+      now,
+      Number(current.ops[key] || 0) + 1,
+      Number(current.removed[`${key}@${mealAt}`] || 0) + 1,
+      Number(current.removed[`${key}@*`] || 0) + 1
+    )
+    current.map[key] = mealAt
+    current.ops[key] = op
+    delete current.removed[`${key}@${mealAt}`]
     changed = true
   })
   if (!changed) {
@@ -275,6 +297,7 @@ export function removeEaten(dishIds: string[], at: number) {
   if (!Number.isFinite(mealAt) || mealAt <= 0) {
     return
   }
+  const now = Date.now()
   let changed = false
   ;(dishIds || []).forEach(id => {
     const key = String(id || '').trim()
@@ -282,7 +305,12 @@ export function removeEaten(dishIds: string[], at: number) {
       return
     }
     // 墓碑精确到「菜品 + 餐期」，不会误删同菜其他餐期的记录
-    current.removed[`${key}@${mealAt}`] = Date.now()
+    const tombstoneKey = `${key}@${mealAt}`
+    current.removed[tombstoneKey] = Math.max(
+      now,
+      Number(current.ops[key] || 0) + 1,
+      Number(current.removed[tombstoneKey] || 0) + 1
+    )
     if (Number(current.map[key] || 0) === mealAt) {
       delete current.map[key]
       delete current.ops[key]
@@ -323,12 +351,13 @@ export async function syncEatenFromCloud(
     }
     const merged = mergeEatenState(local, remoteState)
     const changed = !sameEatenState(merged, local)
-    syncedAt = Number(remote.updatedAt || 0)
+    syncedAt = Math.max(syncedAt, Number(remote.updatedAt || 0))
     persist(merged)
+    let pushedChanged = false
     if (!sameEatenState(merged, remoteState)) {
-      await pushEaten(strict)
+      pushedChanged = await pushEaten(strict)
     }
-    return changed
+    return changed || pushedChanged
   } catch (e) {
     if (strict) {
       throw e

@@ -26,7 +26,8 @@ import {
   greeting,
   isOpenNow,
   dateInputString,
-  itemSummary
+  itemSummary,
+  roundMoney
 } from '../../utils/format'
 import { addOrderToCart } from '../../utils/reorder'
 import { sameDayWaitText } from '../../utils/wait'
@@ -631,7 +632,9 @@ Page({
         line.date === selectedDate
     )
     const count = lines.reduce((sum, line) => sum + line.qty, 0)
-    const total = lines.reduce((sum, line) => sum + line.qty * line.price, 0)
+    const total = roundMoney(
+      lines.reduce((sum, line) => sum + line.qty * line.price, 0)
+    )
     const allCount = (this._cartLines || []).reduce(
       (sum, line) => sum + line.qty,
       0

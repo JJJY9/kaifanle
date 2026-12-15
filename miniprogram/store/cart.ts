@@ -1,5 +1,5 @@
 import type { CartLine, MealId } from '../services/types'
-import { currentMeal, dateInputString } from '../utils/format'
+import { currentMeal, dateInputString, roundMoney } from '../utils/format'
 
 type Listener = (lines: CartLine[]) => void
 
@@ -20,7 +20,7 @@ function lineKey(line: CartLine): string {
   return [line.date, line.meal, line.dishId, line.specs.join('|'), line.note].join('::')
 }
 
-class CartStore {
+export class CartStore {
   private lines: CartLine[] = []
   private listeners: Listener[] = []
 
@@ -31,19 +31,32 @@ class CartStore {
         const lines = JSON.parse(raw)
         if (Array.isArray(lines)) {
           // 旧版购物车没有 meal，按打开时的餐次迁移，并重算包含餐次的 key
-          this.lines = lines
+          const migrated = lines
             .filter(line => line && line.dishId)
             .map(line => {
-              const migrated: CartLine = {
+              const next: CartLine = {
                 ...line,
                 meal: normalizeMeal(line.meal),
                 date: normalizeDate(line.date),
-                specs: Array.isArray(line.specs) ? line.specs : [],
+                specs: Array.isArray(line.specs) ? line.specs.map(String) : [],
+                note: typeof line.note === 'string' ? line.note : '',
+                price: roundMoney(line.price),
                 qty: Math.max(1, Number(line.qty) || 1)
               }
-              migrated.key = lineKey(migrated)
-              return migrated
+              next.key = lineKey(next)
+              return next
             })
+          // 迁移后可能撞 key（例如旧数据同一道菜多条），按 key 合并数量
+          const merged: CartLine[] = []
+          migrated.forEach(line => {
+            const found = merged.find(item => item.key === line.key)
+            if (found) {
+              found.qty += line.qty
+            } else {
+              merged.push(line)
+            }
+          })
+          this.lines = merged
         }
       }
     } catch (e) {
@@ -60,12 +73,23 @@ class CartStore {
   }
 
   add(line: CartLine): void {
-    const key = lineKey(line)
+    const next: CartLine = {
+      ...line,
+      specs: Array.isArray(line.specs) ? line.specs.map(String) : [],
+      note: typeof line.note === 'string' ? line.note : '',
+      price: roundMoney(line.price),
+      qty: Math.max(1, Number(line.qty) || 1)
+    }
+    const key = lineKey(next)
+    next.key = key
     const found = this.lines.find(item => item.key === key)
     if (found) {
-      found.qty += line.qty
+      found.qty += next.qty
+      found.price = next.price
+      found.name = next.name
+      found.color = next.color
     } else {
-      this.lines.push({ ...line, key })
+      this.lines.push(next)
     }
     this.persist()
     this.emit()
@@ -73,11 +97,12 @@ class CartStore {
 
   changeQty(key: string, delta: number): void {
     const line = this.lines.find(item => item.key === key)
-    if (!line) {
+    const step = Number(delta)
+    if (!line || !Number.isFinite(step) || step === 0) {
       return
     }
-    line.qty += delta
-    if (line.qty <= 0) {
+    line.qty += step
+    if (!Number.isFinite(line.qty) || line.qty <= 0) {
       this.lines = this.lines.filter(item => item.key !== key)
     }
     this.persist()
@@ -86,10 +111,11 @@ class CartStore {
 
   updatePrice(key: string, price: number): void {
     const line = this.lines.find(item => item.key === key)
-    if (!line || line.price === price) {
+    const next = roundMoney(price)
+    if (!line || line.price === next) {
       return
     }
-    line.price = price
+    line.price = next
     this.persist()
     this.emit()
   }
@@ -129,7 +155,9 @@ class CartStore {
   }
 
   getTotal(): number {
-    return this.lines.reduce((sum, line) => sum + line.qty * line.price, 0)
+    return roundMoney(
+      this.lines.reduce((sum, line) => sum + line.qty * line.price, 0)
+    )
   }
 
   private snapshot(): CartLine[] {

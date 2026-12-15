@@ -11,13 +11,13 @@ const SYNC_DEBOUNCE = 1200
 const SYNC_PULL_TTL = 60 * 1000
 const SYNC_TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000
 
-interface FavoriteState {
+export interface FavoriteState {
   ids: string[]
   times: Record<string, number>
   removed: Record<string, number>
 }
 
-function mergeFavoriteState(
+export function mergeFavoriteState(
   a: Partial<FavoriteState> | null,
   b: Partial<FavoriteState> | null
 ): FavoriteState {
@@ -55,7 +55,7 @@ function mergeFavoriteState(
   return { ids, times, removed }
 }
 
-function sameFavoriteState(a: FavoriteState, b: FavoriteState): boolean {
+export function sameFavoriteState(a: FavoriteState, b: FavoriteState): boolean {
   if (a.ids.length !== b.ids.length) {
     return false
   }
@@ -75,7 +75,7 @@ function sameFavoriteState(a: FavoriteState, b: FavoriteState): boolean {
   return aKeys.every(key => Number(a.removed[key]) === Number(b.removed[key]))
 }
 
-class FavoritesStore {
+export class FavoritesStore {
   private ids: string[] = []
   private times: Record<string, number> = {}
   private removed: Record<string, number> = {}
@@ -84,6 +84,7 @@ class FavoritesStore {
   private lastPullAt = 0
   private syncTimer: any = null
   private pushing = false
+  private pendingPush = false
 
   constructor() {
     try {
@@ -135,18 +136,28 @@ class FavoritesStore {
     return this.ids.indexOf(id) > -1
   }
 
+  // 同一毫秒内先删后加时保证时间戳严格递增，否则合并时按平局丢掉后一次操作
+  private nextStamp(id: string): number {
+    return Math.max(
+      Date.now(),
+      Number(this.times[id] || 0) + 1,
+      Number(this.removed[id] || 0) + 1
+    )
+  }
+
   toggle(id: string): boolean {
     if (!id) {
       return false
     }
+    const at = this.nextStamp(id)
     const index = this.ids.indexOf(id)
     if (index > -1) {
       this.ids.splice(index, 1)
       delete this.times[id]
-      this.removed[id] = Date.now()
+      this.removed[id] = at
     } else {
       this.ids.push(id)
-      this.times[id] = Date.now()
+      this.times[id] = at
       delete this.removed[id]
     }
     this.persist()
@@ -168,9 +179,13 @@ class FavoritesStore {
   }
 
   clear(): void {
-    const at = Date.now()
+    const now = Date.now()
     this.ids.forEach(id => {
-      this.removed[id] = at
+      this.removed[id] = Math.max(
+        now,
+        Number(this.times[id] || 0) + 1,
+        Number(this.removed[id] || 0) + 1
+      )
     })
     this.ids = []
     this.times = {}
@@ -223,15 +238,17 @@ class FavoritesStore {
       const merged = mergeFavoriteState(local, remoteState)
       const changed = !sameFavoriteState(merged, local)
       this.applyState(merged)
-      this.syncedAt = Number(remote.updatedAt || 0)
+      // 拉取期间若有并发推送已推进 syncedAt，不能用较旧的拉取结果回退基准版本
+      this.syncedAt = Math.max(this.syncedAt, Number(remote.updatedAt || 0))
       this.persist()
       if (changed) {
         this.emit()
       }
+      let pushedChanged = false
       if (!sameFavoriteState(merged, remoteState)) {
-        await this.pushToCloud(strict)
+        pushedChanged = await this.pushToCloud(strict)
       }
-      return changed
+      return changed || pushedChanged
     } catch (e) {
       // 云端同步失败不影响本地收藏；手动同步时上抛让页面提示失败
       if (strict) {
@@ -251,10 +268,12 @@ class FavoritesStore {
     }, SYNC_DEBOUNCE)
   }
 
-  private async pushToCloud(strict = false): Promise<void> {
+  private async pushToCloud(strict = false): Promise<boolean> {
     if (this.pushing) {
       if (!strict) {
-        return
+        // 正在推送时本地又有改动：记下来，等当前推送结束立刻补推，避免丢了这次改动
+        this.pendingPush = true
+        return false
       }
       for (let i = 0; i < 40 && this.pushing; i++) {
         await new Promise(resolve => setTimeout(resolve, 50))
@@ -264,11 +283,12 @@ class FavoritesStore {
       }
     }
     this.pushing = true
+    let localChanged = false
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const res: any = await saveFavoritesCloud(this.snapshot())
         if (!res) {
-          return
+          return localChanged
         }
         const remoteState: FavoriteState = {
           ids: (res.ids || []).filter((id: any) => typeof id === 'string'),
@@ -276,30 +296,44 @@ class FavoritesStore {
           removed: Object.assign({}, res.removed || {})
         }
         if (res.conflict) {
-          const merged = mergeFavoriteState(this.state(), remoteState)
+          const before = this.state()
+          const merged = mergeFavoriteState(before, remoteState)
+          if (!sameFavoriteState(merged, before)) {
+            localChanged = true
+          }
           this.applyState(merged)
           this.syncedAt = Number(res.updatedAt || 0)
           this.persist()
           this.emit()
           continue
         }
-        const merged = mergeFavoriteState(this.state(), remoteState)
+        const before = this.state()
+        const merged = mergeFavoriteState(before, remoteState)
+        if (!sameFavoriteState(merged, before)) {
+          localChanged = true
+        }
         this.applyState(merged)
         this.syncedAt = Number(res.updatedAt || 0)
         this.persist()
         this.emit()
         if (sameFavoriteState(merged, remoteState)) {
-          return
+          return localChanged
         }
         // 推送期间本地又有改动，继续把新改动推上去
       }
+      return localChanged
     } catch (e) {
       // 推送失败时保留本地，下次改动再试；手动同步时上抛
       if (strict) {
         throw e
       }
+      return localChanged
     } finally {
       this.pushing = false
+      if (this.pendingPush) {
+        this.pendingPush = false
+        this.pushToCloud().catch(() => {})
+      }
     }
   }
 

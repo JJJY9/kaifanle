@@ -10,7 +10,15 @@
     "miniprogram/utils/wait.ts",
     "miniprogram/utils/orders-csv.ts",
     "miniprogram/utils/constants.ts",
+    "miniprogram/utils/dish-emoji.ts",
+    "miniprogram/utils/dish-art-map.ts",
+    "miniprogram/store/cart.ts",
+    "miniprogram/store/favorites.ts",
+    "miniprogram/store/eaten.ts",
     "miniprogram/services/types.ts",
+    "miniprogram/services/api.ts",
+    "miniprogram/services/demo.ts",
+    "miniprogram/config.ts",
     "tests/**/*.ts",
     "typings/**/*.d.ts"
   ]

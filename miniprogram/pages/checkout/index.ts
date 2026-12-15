@@ -10,7 +10,12 @@ import {
 import { cart } from '../../store/cart'
 import { recordEaten } from '../../store/eaten'
 import { MEALS } from '../../utils/constants'
-import { currentMeal, dateInputString, dateLabel } from '../../utils/format'
+import {
+  currentMeal,
+  dateInputString,
+  dateLabel,
+  roundMoney
+} from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 
@@ -118,12 +123,12 @@ function buildLines(meal?: MealId, date?: string): any[] {
       ...line,
       char: dishEmoji(line.name),
       specText: line.specs.join(' / '),
-      lineTotal: line.price * line.qty
+      lineTotal: roundMoney(line.price * line.qty)
     }))
 }
 
 function totalOf(lines: any[]): number {
-  return lines.reduce((sum, line) => sum + line.lineTotal, 0)
+  return roundMoney(lines.reduce((sum, line) => sum + line.lineTotal, 0))
 }
 
 Page({

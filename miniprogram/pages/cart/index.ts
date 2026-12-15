@@ -1,7 +1,11 @@
 import type { CartLine, MealId } from '../../services/types'
 import { cart } from '../../store/cart'
 import { mealName } from '../../utils/constants'
-import { dateInputString, dateLabel } from '../../utils/format'
+import {
+  dateInputString,
+  dateLabel,
+  roundMoney
+} from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
 
 const MEAL_ORDER: MealId[] = ['breakfast', 'lunch', 'dinner']
@@ -61,7 +65,7 @@ Page({
           ...line,
           char: dishEmoji(line.name),
           specText: line.specs.join(' / '),
-          lineTotal: line.price * line.qty
+          lineTotal: roundMoney(line.price * line.qty)
         }))
         return {
           key,
@@ -72,13 +76,15 @@ Page({
           past: date < today,
           items,
           count: items.reduce((sum, item) => sum + item.qty, 0),
-          total: items.reduce((sum, item) => sum + item.lineTotal, 0)
+          total: roundMoney(
+            items.reduce((sum, item) => sum + item.lineTotal, 0)
+          )
         }
       })
     this.setData({
       groups,
       count: groups.reduce((sum, group) => sum + group.count, 0),
-      total: groups.reduce((sum, group) => sum + group.total, 0)
+      total: roundMoney(groups.reduce((sum, group) => sum + group.total, 0))
     })
   },
 

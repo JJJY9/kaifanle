@@ -14,7 +14,8 @@ import {
   formatTime,
   dateLabel,
   dateInputString,
-  itemSummary
+  itemSummary,
+  roundMoney
 } from '../../utils/format'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 
@@ -232,7 +233,7 @@ Page({
           items: order.items.map((item, index) => ({
             ...item,
             key: `${index}-${item.dishId}`,
-            lineTotal: item.price * item.qty,
+            lineTotal: roundMoney(item.price * item.qty),
             specText: item.specs.join(' / '),
             favorite: item.dishId ? favorites.has(item.dishId) : false
           }))

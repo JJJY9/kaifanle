@@ -7,6 +7,7 @@ import {
   formatPrice,
   formatTime,
   itemSummary,
+  roundMoney,
 } from '../miniprogram/utils/format'
 
 test('formatDate 输出中文日期与星期', () => {
@@ -22,6 +23,15 @@ test('formatTime 时分补零', () => {
 test('formatPrice 整数不带小数、非整数保留一位', () => {
   assert.equal(formatPrice(12), '12')
   assert.equal(formatPrice(12.5), '12.5')
+})
+
+test('roundMoney 按分四舍五入并消除浮点尾数', () => {
+  assert.equal(roundMoney(9.9 * 3), 29.7)
+  assert.equal(roundMoney(0.1 + 0.2), 0.3)
+  assert.equal(roundMoney(12), 12)
+  assert.equal(roundMoney(12.345), 12.35)
+  assert.equal(roundMoney(NaN), 0)
+  assert.equal(roundMoney(Infinity), 0)
 })
 
 test('dateInputString 输出 YYYY-MM-DD', () => {

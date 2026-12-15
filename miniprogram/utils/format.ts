@@ -39,6 +39,15 @@ export function formatPrice(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1)
 }
 
+// 金额按分四舍五入，避免 9.9 * 3 之类的浮点尾数直接展示或上送
+export function roundMoney(n: number): number {
+  const value = Number(n)
+  if (!Number.isFinite(value)) {
+    return 0
+  }
+  return Math.round(value * 100) / 100
+}
+
 export function dateInputString(date: Date = new Date()): string {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')

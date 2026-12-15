@@ -1,4 +1,5 @@
 import { favorites } from '../../store/favorites'
+import { roundMoney } from '../../utils/format'
 
 Component({
   properties: {
@@ -107,8 +108,11 @@ Component({
       const addonSum = this.data.addons
         .filter((addon: any) => this.data.addonChecked[addon.id])
         .reduce((sum: number, addon: any) => sum + addon.price, 0)
-      const unit = dish.price + addonSum
-      this.setData({ unitPrice: unit, totalPrice: unit * this.data.qty })
+      const unit = roundMoney(dish.price + addonSum)
+      this.setData({
+        unitPrice: unit,
+        totalPrice: roundMoney(unit * this.data.qty)
+      })
     },
 
     onSpicy(e: any) {
