@@ -1,0 +1,149 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  mergeClosedDates,
+  nextTemplateList,
+  normalizeCategoryName,
+  parseBusinessNumber
+} from '../miniprogram/utils/admin-config'
+import type { MenuTemplate } from '../miniprogram/services/types'
+
+test('parseBusinessNumber：空值回落默认，合法整数原样返回', () => {
+  assert.deepEqual(parseBusinessNumber('', 0, 99, 3), { ok: true, value: 3 })
+  assert.deepEqual(parseBusinessNumber('   ', 0, 99, 3), {
+    ok: true,
+    value: 3
+  })
+  assert.deepEqual(parseBusinessNumber(undefined, 0, 99, 3), {
+    ok: true,
+    value: 3
+  })
+  assert.deepEqual(parseBusinessNumber('0', 0, 99, 3), { ok: true, value: 0 })
+  assert.deepEqual(parseBusinessNumber('99', 0, 99, 3), {
+    ok: true,
+    value: 99
+  })
+  assert.deepEqual(parseBusinessNumber(' 200 ', 0, 99999, 0), {
+    ok: true,
+    value: 200
+  })
+})
+
+test('parseBusinessNumber：小数、负数、超范围、非数字明确报错', () => {
+  for (const raw of ['3.5', '-1', '100', 'abc', 'Infinity', NaN]) {
+    const res = parseBusinessNumber(raw as any, 0, 99, 3)
+    assert.equal(res.ok, false, `raw=${String(raw)}`)
+    assert.equal(res.value, 3)
+  }
+  assert.equal(parseBusinessNumber('999999', 0, 999999, 0).ok, true)
+  assert.equal(parseBusinessNumber('1000000', 0, 999999, 0).ok, false)
+  assert.equal(parseBusinessNumber('100000', 0, 99999, 0).ok, false)
+})
+
+test('mergeClosedDates：窗口内按开关取值，窗口外未来休息日保留', () => {
+  const options = [
+    { value: '2026-12-15', closed: true },
+    { value: '2026-12-16', closed: false },
+    { value: '2026-12-22', closed: true }
+  ]
+  const merged = mergeClosedDates(
+    ['2026-12-10', '2026-12-16', '2026-12-30', '2026-12-22'],
+    options,
+    '2026-12-15'
+  )
+  // 12-10 已过去丢弃；12-16 窗口内被关掉；12-30 窗口外未来保留；不重复
+  assert.deepEqual(merged, ['2026-12-15', '2026-12-22', '2026-12-30'])
+})
+
+test('mergeClosedDates：非法历史值被忽略，今天正好关闭也会保留', () => {
+  const options = [
+    { value: '2026-12-15', closed: false },
+    { value: '2026-12-16', closed: false }
+  ]
+  assert.deepEqual(
+    mergeClosedDates(['bad', '', '2026-12-15', '2026-12-15'], options, '2026-12-15'),
+    []
+  )
+  assert.deepEqual(mergeClosedDates([], [], '2026-12-15'), [])
+})
+
+test('nextTemplateList：同名覆盖、新增不撞 id、每餐封顶且不动其他餐次', () => {
+  const base: MenuTemplate = {
+    id: 'tpl-1',
+    name: '午餐模板',
+    meal: 'lunch',
+    dishIds: ['d01'],
+    updatedAt: 100
+  }
+  const updated = nextTemplateList([base], {
+    name: '午餐模板',
+    meal: 'lunch',
+    dishIds: ['d02', 'd03'],
+    now: 200
+  })
+  assert.equal(updated.length, 1)
+  assert.equal(updated[0].id, 'tpl-1')
+  assert.deepEqual(updated[0].dishIds, ['d02', 'd03'])
+  assert.equal(updated[0].updatedAt, 200)
+
+  const added = nextTemplateList([base], {
+    name: '晚餐模板',
+    meal: 'lunch',
+    dishIds: ['d01'],
+    now: 100
+  })
+  assert.equal(added.length, 2)
+  assert.notEqual(added[1].id, added[0].id)
+})
+
+test('nextTemplateList：每餐最多保留最新的 max 个，其他餐次原样保留', () => {
+  const list: MenuTemplate[] = [
+    { id: 'b1', name: '早餐1', meal: 'breakfast', dishIds: ['d01'], updatedAt: 900 },
+    { id: 'l1', name: '午1', meal: 'lunch', dishIds: ['d01'], updatedAt: 100 },
+    { id: 'l2', name: '午2', meal: 'lunch', dishIds: ['d01'], updatedAt: 200 },
+    { id: 'l3', name: '午3', meal: 'lunch', dishIds: ['d01'], updatedAt: 300 }
+  ]
+  const next = nextTemplateList(list, {
+    name: '午4',
+    meal: 'lunch',
+    dishIds: ['d02'],
+    now: 400,
+    max: 3
+  })
+  const lunchNames = next
+    .filter(item => item.meal === 'lunch')
+    .map(item => item.name)
+    .sort()
+  assert.deepEqual(lunchNames, ['午2', '午3', '午4'])
+  assert.equal(next.some(item => item.id === 'b1'), true)
+})
+
+test('nextTemplateList：同一毫秒连续保存不产生重复 id', () => {
+  let list: MenuTemplate[] = []
+  list = nextTemplateList(list, {
+    name: 'A',
+    meal: 'lunch',
+    dishIds: ['d01'],
+    now: 500
+  })
+  list = nextTemplateList(list, {
+    name: 'B',
+    meal: 'lunch',
+    dishIds: ['d01'],
+    now: 500
+  })
+  assert.equal(list.length, 2)
+  assert.notEqual(list[0].id, list[1].id)
+})
+
+test('normalizeCategoryName：去空白、1~8 字与服务端口径一致', () => {
+  assert.deepEqual(normalizeCategoryName('  夜宵 '), {
+    ok: true,
+    name: '夜宵'
+  })
+  assert.equal(normalizeCategoryName('').ok, false)
+  assert.equal(normalizeCategoryName('   ').ok, false)
+  assert.equal(normalizeCategoryName(null).ok, false)
+  assert.equal(normalizeCategoryName('一二三四五六七八').ok, true)
+  assert.equal(normalizeCategoryName('一二三四五六七八九').ok, false)
+})

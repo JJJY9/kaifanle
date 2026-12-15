@@ -16,6 +16,7 @@
     "miniprogram/utils/wish-date.ts",
     "miniprogram/utils/week-menu.ts",
     "miniprogram/utils/dish-parse.ts",
+    "miniprogram/utils/admin-config.ts",
     "miniprogram/utils/dish-view.ts",
     "miniprogram/utils/system.ts",
     "miniprogram/utils/dish-emoji.ts",

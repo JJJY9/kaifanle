@@ -2,6 +2,7 @@ import type { Business, MealId } from '../../services/types'
 import { getBusiness, updateBusiness } from '../../services/api'
 import { MEALS } from '../../utils/constants'
 import { dateInputString } from '../../utils/format'
+import { mergeClosedDates, parseBusinessNumber } from '../../utils/admin-config'
 import { backAfter } from '../../utils/nav'
 
 interface MealView {
@@ -72,6 +73,7 @@ Page({
   },
 
   _loaded: false,
+  _closedDates: [] as string[],
 
   onLoad() {
     this.load()
@@ -102,6 +104,7 @@ Page({
         closed: weeklyClosed.indexOf(day.value) > -1
       }))
       this._loaded = true
+      this._closedDates = closedDates.slice()
       this.setData({
         mealViews,
         closedNote: business.closedNote,
@@ -142,6 +145,9 @@ Page({
   onToggle(e: any) {
     const index = Number(e.currentTarget.dataset.index)
     const mealViews = this.data.mealViews.slice()
+    if (!mealViews[index]) {
+      return
+    }
     mealViews[index].open = Boolean(e.detail.value)
     this.setData({ mealViews })
   },
@@ -155,6 +161,9 @@ Page({
   onDeadline(e: any) {
     const index = Number(e.currentTarget.dataset.index)
     const mealViews = this.data.mealViews.slice()
+    if (!mealViews[index]) {
+      return
+    }
     mealViews[index].deadline = e.detail.value
     this.setData({ mealViews })
   },
@@ -233,6 +242,34 @@ Page({
       wx.showToast({ title: '公告开始日期不能晚于截止日期', icon: 'none' })
       return
     }
+    const lowStockThreshold = parseBusinessNumber(
+      this.data.lowStockThreshold,
+      0,
+      99,
+      3
+    )
+    if (!lowStockThreshold.ok) {
+      wx.showToast({ title: '低库存阈值请填 0 到 99 的整数', icon: 'none' })
+      return
+    }
+    const dailyGoal = parseBusinessNumber(this.data.dailyGoal, 0, 99999, 0)
+    if (!dailyGoal.ok) {
+      wx.showToast({ title: '今日营收目标请填 0 到 99999 的整数', icon: 'none' })
+      return
+    }
+    const monthlyGoal = parseBusinessNumber(
+      this.data.monthlyGoal,
+      0,
+      999999,
+      0
+    )
+    if (!monthlyGoal.ok) {
+      wx.showToast({
+        title: '本月营收目标请填 0 到 999999 的整数',
+        icon: 'none'
+      })
+      return
+    }
     const business: any = {
       closedNote:
         this.data.closedNote.trim().slice(0, 40) || '今天休息，明天见',
@@ -241,30 +278,14 @@ Page({
       noticeUntil,
       recommendText:
         this.data.recommendText.trim().slice(0, 12) || '今日推荐',
-      lowStockThreshold: (() => {
-        const raw = String(this.data.lowStockThreshold || '').trim()
-        const value = Number(raw)
-        return raw && isFinite(value) && value >= 0 && value <= 99
-          ? Math.floor(value)
-          : 3
-      })(),
-      dailyGoal: (() => {
-        const raw = String(this.data.dailyGoal || '').trim()
-        const value = Number(raw)
-        return raw && isFinite(value) && value >= 0 && value <= 99999
-          ? Math.floor(value)
-          : 0
-      })(),
-      monthlyGoal: (() => {
-        const raw = String(this.data.monthlyGoal || '').trim()
-        const value = Number(raw)
-        return raw && isFinite(value) && value >= 0 && value <= 999999
-          ? Math.floor(value)
-          : 0
-      })(),
-      closedDates: this.data.dateOptions
-        .filter(option => option.closed)
-        .map(option => option.value),
+      lowStockThreshold: lowStockThreshold.value,
+      dailyGoal: dailyGoal.value,
+      monthlyGoal: monthlyGoal.value,
+      closedDates: mergeClosedDates(
+        this._closedDates,
+        this.data.dateOptions,
+        dateInputString()
+      ),
       weeklyClosed: this.data.weekdays
         .filter(day => day.closed)
         .map(day => day.value)

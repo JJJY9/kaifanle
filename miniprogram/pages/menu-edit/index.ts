@@ -13,6 +13,10 @@ import {
   currentMeal,
   dateInputString
 } from '../../utils/format'
+import {
+  MAX_TEMPLATES_PER_MEAL,
+  nextTemplateList
+} from '../../utils/admin-config'
 import { backAfter } from '../../utils/nav'
 
 interface DateOption {
@@ -23,7 +27,7 @@ interface DateOption {
 const TEMPLATE_KEY = 'kfl_menu_templates_v1'
 const TEMPLATE_DIRTY_KEY = 'kfl_menu_templates_dirty_v1'
 // 操作菜单最多 6 项，留一项给「清空模板」
-const MAX_TEMPLATES = 5
+const MAX_TEMPLATES = MAX_TEMPLATES_PER_MEAL
 
 function readTemplates(): MenuTemplate[] {
   try {
@@ -114,22 +118,34 @@ Page({
     this.syncTemplates()
   },
 
+  // 每次本地改模板（含清空）自增，用来识别同步/推送期间是否有更新的本地改动
+  _tplRev: 0,
+
   async syncTemplates() {
+    const rev = this._tplRev
     try {
       const local = readTemplates()
       // 本地刚改过（包括清空）时以本地为准，避免被旧云端数据冲掉
       if (templatesDirty()) {
         await saveMenuTemplates(local)
-        clearTemplatesDirty()
+        if (this._tplRev === rev) {
+          clearTemplatesDirty()
+        }
         return
       }
       const server = await getMenuTemplates()
+      // 拉取期间本地又改过模板，旧的云端结果不能覆盖新改动
+      if (this._tplRev !== rev || templatesDirty()) {
+        return
+      }
       if (server.length) {
         writeTemplates(server)
         this.refreshTemplates()
       } else if (local.length) {
         await saveMenuTemplates(local)
-        clearTemplatesDirty()
+        if (this._tplRev === rev) {
+          clearTemplatesDirty()
+        }
       }
     } catch (e) {
       // 云端模板不可用时继续用本地模板
@@ -137,9 +153,16 @@ Page({
   },
 
   pushTemplates() {
+    this._tplRev++
+    const rev = this._tplRev
     markTemplatesDirty()
     saveMenuTemplates(readTemplates())
-      .then(() => clearTemplatesDirty())
+      .then(() => {
+        // 推送期间又有新改动时，保留脏标记交给下一次推送/同步
+        if (this._tplRev === rev) {
+          clearTemplatesDirty()
+        }
+      })
       .catch(() => {
         // 离线时保留本地模板，下次保存再同步
       })
@@ -167,7 +190,10 @@ Page({
         categoryMap[category.id] = category.name
       })
       const eligible = dishes.filter(
-        dish => dish.status !== 'off' && dish.meals.indexOf(meal) > -1
+        dish =>
+          dish.status !== 'off' &&
+          Array.isArray(dish.meals) &&
+          dish.meals.indexOf(meal) > -1
       )
       const selectedMap: Record<string, boolean> = {}
       if (menu.exists) {
@@ -287,35 +313,19 @@ Page({
       String(res.content || '')
         .trim()
         .slice(0, 12) || `${mealLabel}模板`
+    const meal = this.data.meal
     const all = readTemplates()
     const same = all.find(
-      template =>
-        template.meal === this.data.meal && template.name === name
+      template => template.meal === meal && template.name === name
     )
-    const next = same
-      ? all.map(template =>
-          template.id === same.id
-            ? { ...template, name, dishIds, updatedAt: Date.now() }
-            : template
-        )
-      : all.concat({
-          id: `tpl-${Date.now()}`,
-          name,
-          meal: this.data.meal,
-          dishIds,
-          updatedAt: Date.now()
-        })
-    const mine = next
-      .filter(template => template.meal === this.data.meal)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_TEMPLATES)
-    const keep = mine.map(template => template.id)
     writeTemplates(
-      next.filter(
-        template =>
-          template.meal !== this.data.meal ||
-          keep.indexOf(template.id) > -1
-      )
+      nextTemplateList(all, {
+        name,
+        meal,
+        dishIds,
+        now: Date.now(),
+        max: MAX_TEMPLATES
+      })
     )
     this.refreshTemplates()
     this.pushTemplates()
@@ -338,9 +348,15 @@ Page({
       template => `${template.name} · ${template.dishIds.length} 道`
     )
     itemList.push('清空本餐模板')
-    const res: any = await wx.showActionSheet({ itemList })
-    const index = Number(res.tapIndex)
-    if (!(index >= 0)) {
+    let index = -1
+    try {
+      const res: any = await wx.showActionSheet({ itemList })
+      index = Number(res.tapIndex)
+    } catch (e) {
+      // 用户取消选择
+      return
+    }
+    if (!Number.isInteger(index) || index < 0 || index > templates.length) {
       return
     }
     if (index === templates.length) {
@@ -391,6 +407,9 @@ Page({
   },
 
   onToggleDish(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const id = e.currentTarget.dataset.id
     const selectedMap = { ...this.data.selectedMap }
     selectedMap[id] = !selectedMap[id]
@@ -402,6 +421,9 @@ Page({
   },
 
   onToggleOpen(e: any) {
+    if (this.data.saving) {
+      return
+    }
     this.setData({ open: Boolean(e.detail.value) })
   },
 
@@ -485,7 +507,7 @@ Page({
   },
 
   async onReset() {
-    if (!this.ensureLoaded()) {
+    if (this.data.saving || !this.ensureLoaded()) {
       return
     }
     const res: any = await wx.showModal({
@@ -497,6 +519,7 @@ Page({
     if (!res.confirm) {
       return
     }
+    this.setData({ saving: true })
     try {
       await deleteMenu(this.data.selectedDate, this.data.meal)
       wx.showToast({ title: '已恢复默认', icon: 'none' })
@@ -506,6 +529,8 @@ Page({
         title: String((e && e.message) || '操作失败').slice(0, 40),
         icon: 'none'
       })
+    } finally {
+      this.setData({ saving: false })
     }
   }
 })

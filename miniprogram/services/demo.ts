@@ -31,6 +31,7 @@ import type {
 } from './types'
 import { STATUS_STEP_TEXT } from '../utils/constants'
 import { dateInputString } from '../utils/format'
+import { normalizeCategoryName } from '../utils/admin-config'
 
 const ORDERS_KEY = 'kfl_orders_v1'
 const MIN_RATED_DISH_ORDERS = 2
@@ -851,17 +852,26 @@ export async function saveCategory(payload: {
   color: string
 }): Promise<Category> {
   await delay(80)
-  const name = String(payload.name || '').trim()
-  if (!name) {
-    throw new Error('分类名称不能为空')
+  const parsed = normalizeCategoryName(payload.name)
+  if (!parsed.ok) {
+    throw new Error('分类名称需要 1-8 个字')
   }
+  const name = parsed.name
+  const color = /^#[0-9a-fA-F]{6}$/.test(payload.color || '')
+    ? payload.color
+    : '#FFD23F'
   if (payload.id) {
     const found = CATEGORIES.find(item => item.id === payload.id)
     if (!found) {
       throw new Error('分类不存在')
     }
+    if (
+      CATEGORIES.some(item => item.id !== payload.id && item.name === name)
+    ) {
+      throw new Error('已经有同名分类了')
+    }
     found.name = name
-    found.color = payload.color || found.color
+    found.color = color
     return { ...found }
   }
   if (CATEGORIES.some(item => item.name === name)) {
@@ -870,7 +880,7 @@ export async function saveCategory(payload: {
   const category: Category = {
     id: `c${Date.now()}`,
     name,
-    color: payload.color || '#FFD23F'
+    color
   }
   CATEGORIES.push(category)
   return { ...category }

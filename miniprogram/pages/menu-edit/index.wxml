@@ -26,7 +26,7 @@
 
   <view class="open-row card">
     <text class="open-label">这一餐接单</text>
-    <switch checked="{{open}}" color="#FF6B35" bindchange="onToggleOpen" />
+    <switch checked="{{open}}" disabled="{{saving || loading || loadFailed}}" color="#FF6B35" bindchange="onToggleOpen" />
   </view>
 
   <view wx:if="{{loading}}" class="skeleton sk"></view>

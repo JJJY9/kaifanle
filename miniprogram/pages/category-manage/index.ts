@@ -5,6 +5,7 @@ import {
   moveCategory,
   saveCategory
 } from '../../services/api'
+import { normalizeCategoryName } from '../../utils/admin-config'
 
 const COLORS = [
   '#FFD23F',
@@ -23,21 +24,38 @@ Page({
     colors: COLORS,
     editingId: '',
     loading: true,
+    loadFailed: false,
     saving: false,
     deletingId: '',
     movingId: ''
   },
 
+  _loadSeq: 0,
+
   onShow() {
     this.load()
   },
 
+  onRetryLoad() {
+    this.setData({ loading: true, loadFailed: false })
+    this.load()
+  },
+
   async load() {
+    const seq = ++this._loadSeq
     try {
       const categories = await getCategories()
-      this.setData({ categories, loading: false })
+      if (seq !== this._loadSeq) {
+        return
+      }
+      this.setData({ categories, loading: false, loadFailed: false })
     } catch (e: any) {
-      this.setData({ loading: false })
+      if (seq !== this._loadSeq) {
+        return
+      }
+      // 刷新失败时保留已有列表；首次加载失败给出重试空态，不误显示「还没有分类」
+      const hasList = this.data.categories.length > 0
+      this.setData({ loading: false, loadFailed: !hasList })
       wx.showToast({
         title: String((e && e.message) || '加载失败').slice(0, 40),
         icon: 'none'
@@ -96,11 +114,15 @@ Page({
     if (this.data.saving) {
       return
     }
-    const name = this.data.name.trim()
-    if (!name) {
-      wx.showToast({ title: '给分类起个名字', icon: 'none' })
+    const parsed = normalizeCategoryName(this.data.name)
+    if (!parsed.ok) {
+      wx.showToast({
+        title: '给分类起个名字（最多 8 个字）',
+        icon: 'none'
+      })
       return
     }
+    const name = parsed.name
     this.setData({ saving: true })
     try {
       await saveCategory({
