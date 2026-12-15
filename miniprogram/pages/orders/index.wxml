@@ -10,7 +10,7 @@
       class="filter-tab {{filter === 'all' ? 'active' : ''}}"
       data-filter="all"
       bindtap="onSelectFilter"
-    >全部 {{counts.all}}</view>
+    >全部 {{counts.all}}{{hasMore ? '+' : ''}}</view>
     <view
       class="filter-tab {{filter === 'active' ? 'active' : ''}}"
       data-filter="active"

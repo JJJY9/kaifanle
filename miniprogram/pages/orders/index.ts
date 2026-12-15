@@ -1,12 +1,10 @@
 import { getDishes, getMyStats, getOrdersPage } from '../../services/api'
-import { STATUS_TEXT, mealName } from '../../utils/constants'
-import { sameDayWaitText } from '../../utils/wait'
+import { dateInputString } from '../../utils/format'
 import {
-  formatTime,
-  itemSummary,
-  dateLabel,
-  dateInputString
-} from '../../utils/format'
+  buildOrdersView,
+  filterOrdersView,
+  groupOrdersView
+} from '../../utils/orders-view'
 
 const COLLAPSED_DATES_KEY = 'kfl_order_collapsed_dates_v1'
 
@@ -72,7 +70,11 @@ Page({
 
   async load() {
     const seq = ++this._loadSeq
-    this.setData({ error: '' })
+    this.setData(
+      this.data.orders && this.data.orders.length
+        ? { error: '' }
+        : { error: '', loading: true }
+    )
     try {
       const [page, stats, dishes] = await Promise.all([
         getOrdersPage(undefined, 50),
@@ -83,8 +85,10 @@ Page({
         return
       }
       const dishMap: Record<string, any> = {}
-      ;(dishes || []).forEach((dish: any) => {
-        dishMap[dish.id] = dish
+      ;(Array.isArray(dishes) ? dishes : []).forEach((dish: any) => {
+        if (dish && dish.id) {
+          dishMap[dish.id] = dish
+        }
       })
       this._dishMap = dishMap
       this.setData({
@@ -94,13 +98,17 @@ Page({
             )}`
           : ''
       })
-      this.applyOrders(page.orders, page.hasMore)
+      this.applyOrders(
+        page && Array.isArray(page.orders) ? page.orders : [],
+        Boolean(page && page.hasMore)
+      )
     } catch (e: any) {
       if (seq !== this._loadSeq) {
         return
       }
       this.setData({
         loading: false,
+        loadingMore: false,
         error: String(
           (e && e.message) || '订单加载失败'
         ).slice(0, 40)
@@ -110,94 +118,7 @@ Page({
 
   applyOrders(orders: any[], hasMore: boolean) {
     const today = dateInputString()
-    const view = orders.map(order => ({
-      ...order,
-      statusText: STATUS_TEXT[order.status],
-      waitedText: (() => {
-        if (
-          ['pending', 'accepted', 'cooking', 'ready'].indexOf(order.status) ===
-          -1
-        ) {
-          return ''
-        }
-        const effective =
-          order.scheduledDate ||
-          dateInputString(new Date(Number(order.createdAt || 0)))
-        if (effective !== today) {
-          return ''
-        }
-        return sameDayWaitText(Number(order.createdAt || 0))
-      })(),
-      mealText: mealName(order.meal),
-      timeText: formatTime(order.createdAt),
-      thumb: (() => {
-        const first = (order.items || [])[0]
-        const dish = first ? this._dishMap[first.dishId] : null
-        return dish ? dish.image || dish.cartoon || '' : ''
-      })(),
-      lastMessageText: (() => {
-        const messages = order.messages || []
-        const last = messages[messages.length - 1]
-        if (!last) {
-          return ''
-        }
-        const prefix = last.role === 'admin' ? '掌勺人' : '她'
-        const content = String(last.content || '')
-        return `${prefix}：${
-          content.length > 24 ? content.slice(0, 24) + '…' : content
-        }`
-      })(),
-      messageBadge: Math.max(0, Number(order.customerUnread) || 0),
-      noteText: (() => {
-        const note = String(order.note || '').trim()
-        return note.length > 40 ? note.slice(0, 40) + '…' : note
-      })(),
-      groupKey:
-        order.scheduledDate ||
-        dateInputString(new Date(order.createdAt)),
-      groupDateText: (
-        order.scheduledDate ||
-        dateInputString(new Date(order.createdAt))
-      ).slice(5),
-      dateText: dateLabel(
-        order.scheduledDate || dateInputString(new Date(order.createdAt))
-      ),
-      isPreorder:
-        (order.scheduledDate ||
-          dateInputString(new Date(order.createdAt))) > today,
-      summary: itemSummary((order.items || []).map(item => item.name)),
-      totalQty: (order.items || []).reduce(
-        (sum, item) => sum + item.qty,
-        0
-      ),
-      rated: Boolean(order.rating),
-      ratingEmoji:
-        Number(order.rating) === 3
-          ? '😋'
-          : Number(order.rating) === 2
-          ? '🙂'
-          : Number(order.rating) === 1
-          ? '😵'
-          : '',
-      replied: Boolean(order.ownerReply)
-    }))
-    const counts = {
-      all: view.length,
-      active: view.filter(
-        order =>
-          order.status !== 'completed' && order.status !== 'cancelled'
-      ).length,
-      done: view.filter(
-        order =>
-          order.status === 'completed' || order.status === 'cancelled'
-      ).length,
-      rate: view.filter(
-        order => order.status === 'completed' && !order.rating
-      ).length,
-      preorder: view.filter(
-        order => order.isPreorder && order.status !== 'cancelled'
-      ).length
-    }
+    const { view, counts } = buildOrdersView(orders, this._dishMap, today)
     this.setData(
       { orders: view, loading: false, loadingMore: false, hasMore, counts },
       () => this.applyFilter()
@@ -213,21 +134,42 @@ Page({
     if (!last) {
       return
     }
+    const cursor = Number(last.createdAt) || 0
+    if (cursor <= 0) {
+      // 没有可用游标时不请求，避免重复拉第一页陷入死循环
+      this.setData({ hasMore: false })
+      return
+    }
+    const seq = this._loadSeq
     this.setData({ loadingMore: true })
     try {
-      const page = await getOrdersPage(Number(last.createdAt) || 0, 20)
+      const page = await getOrdersPage(cursor, 20)
+      if (seq !== this._loadSeq) {
+        // 期间整页已刷新，丢弃旧分页结果
+        return
+      }
+      const incoming =
+        page && Array.isArray(page.orders) ? page.orders : []
       const seen: Record<string, boolean> = {}
       const merged = list
-        .concat(page.orders)
+        .concat(incoming)
         .filter(order => {
-          if (seen[order.id]) {
+          if (!order || seen[order.id]) {
             return false
           }
           seen[order.id] = true
           return true
         })
-      this.applyOrders(merged, page.hasMore)
+      const added = merged.length - list.length
+      const nextBefore = Number(page && page.nextBefore) || 0
+      const advanced = nextBefore > 0 && nextBefore < cursor
+      const hasMore =
+        Boolean(page && page.hasMore) && added > 0 && advanced
+      this.applyOrders(merged, hasMore)
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
       this.setData({ loadingMore: false })
       wx.showToast({
         title: String((e && e.message) || '加载失败').slice(0, 40),
@@ -332,86 +274,22 @@ Page({
   },
 
   filteredOrders() {
-    const filter = this.data.filter
-    const keyword = this.data.keyword.trim().toLowerCase()
-    const meal = this.data.meal
-    return (this.data.orders || []).filter(order => {
-      if (meal !== 'all' && order.meal !== meal) {
-        return false
-      }
-      const finished =
-        order.status === 'completed' || order.status === 'cancelled'
-      if (filter === 'active' && finished) {
-        return false
-      }
-      if (filter === 'done' && !finished) {
-        return false
-      }
-      if (
-        filter === 'rate' &&
-        !(order.status === 'completed' && !order.rating)
-      ) {
-        return false
-      }
-      if (
-        filter === 'preorder' &&
-        !(order.isPreorder && order.status !== 'cancelled')
-      ) {
-        return false
-      }
-      if (keyword) {
-        const haystack = `${order.no} ${order.summary} ${
-          order.dateText
-        } ${order.note || ''} ${order.address || ''} ${
-          order.feedback || ''
-        } ${(order.ratingTags || []).join(' ')} ${(order.items || [])
-          .map(item => item.note || '')
-          .join(' ')}`.toLowerCase()
-        if (haystack.indexOf(keyword) === -1) {
-          return false
-        }
-      }
-      return true
-    })
+    return filterOrdersView(
+      this.data.orders,
+      this.data.filter,
+      this.data.meal,
+      this.data.keyword
+    )
   },
 
   applyFilter() {
     const filter = this.data.filter
     const keyword = this.data.keyword.trim()
     const meal = this.data.meal
-    const list = this.filteredOrders()
-    let lastLabel = ''
-    const groupCounts: Record<string, number> = {}
-    list.forEach(order => {
-      groupCounts[order.groupKey] = (groupCounts[order.groupKey] || 0) + 1
-    })
-    const seenGroups: Record<string, boolean> = {}
-    const displayOrders = list
-      .slice()
-      .sort((a, b) => {
-        if (a.groupKey !== b.groupKey) {
-          return a.groupKey < b.groupKey ? 1 : -1
-        }
-        return Number(b.createdAt || 0) - Number(a.createdAt || 0)
-      })
-      .map(order => {
-        const label = order.groupKey
-        const showHeader = label !== lastLabel
-        lastLabel = label
-        const firstInGroup = !seenGroups[label]
-        seenGroups[label] = true
-        const collapsed = Boolean(this.data.collapsedDates[label])
-        if (collapsed && !firstInGroup) {
-          return null
-        }
-        return {
-          ...order,
-          showHeader,
-          collapsed: collapsed && firstInGroup,
-          groupCount: groupCounts[label] || 1
-        }
-      })
-      .filter(Boolean)
+    const displayOrders = groupOrdersView(
+      this.filteredOrders(),
+      this.data.collapsedDates
+    )
     this.setData({
       displayOrders,
       emptyTitle: keyword
