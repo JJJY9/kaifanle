@@ -15,6 +15,7 @@ let currentOpenid = 'admin-openid'
 let transactionsEnabled = true
 let beforeQueryUpdate = null
 let beforeAdd = null
+let afterAdd = null
 
 function chinaDate(offset) {
   const d = new Date(
@@ -192,8 +193,20 @@ function makeCollection(name) {
         beforeAdd = null
         hook(name, args)
       }
-      const id = `${name}-${Math.random().toString(36).slice(2, 10)}`
+      // 支持自定义 _id（真实云数据库行为）：重复 _id 写入报错
+      const customId = args && args.data && args.data._id
+      const id = customId || `${name}-${Math.random().toString(36).slice(2, 10)}`
+      if (ensure(name).has(id)) {
+        const err = new Error('document already exists: ' + id)
+        err.errCode = -502001
+        throw err
+      }
       ensure(name).set(id, Object.assign({}, args.data, { _id: id }))
+      if (typeof afterAdd === 'function') {
+        const hook = afterAdd
+        afterAdd = null
+        hook(name, args, id)
+      }
       return { _id: id }
     },
     async count() {
@@ -2243,6 +2256,206 @@ async function run() {
   res = await call('getDish', { id: idemDishId }, 'admin-openid')
   assert.strictEqual(res.data.stock, 5)
   await call('deleteDish', { id: idemDishId }, 'admin-openid')
+
+  // 幂等下单走确定性订单 _id：并发重试只有一单能写入，失败方要回滚自己的扣减
+  const orderIdFor = (openid, requestId) =>
+    'req_' +
+    require('crypto')
+      .createHash('sha256')
+      .update(openid + ':' + requestId)
+      .digest('hex')
+      .slice(0, 32)
+  res = await call(
+    'saveDish',
+    {
+      name: '并发幂等菜',
+      desc: '',
+      price: 7,
+      categoryId: 'staple',
+      tags: [],
+      spicyLevels: [],
+      addons: [],
+      color: '#FFD23F',
+      meals: ['lunch'],
+      status: 'on',
+      stock: 5,
+      isRecommended: false
+    },
+    'admin-openid'
+  )
+  const raceDishId = res.data.id
+  const raceRequestId = 'smoke-race-1'
+  const raceOrderId = orderIdFor('girl-openid', raceRequestId)
+  // 模拟并发请求抢先写入同一 _id 的订单，并已扣掉 2 份库存
+  beforeAdd = name => {
+    if (name !== 'orders') {
+      return
+    }
+    const raceDish = ensure('dishes').get(raceDishId)
+    raceDish.stock -= 2
+    ensure('orders').set(raceOrderId, {
+      _id: raceOrderId,
+      _openid: 'girl-openid',
+      no: '888',
+      requestId: raceRequestId,
+      _requestToken: 'another-attempt',
+      items: [
+        {
+          dishId: raceDishId,
+          name: '并发幂等菜',
+          price: 7,
+          qty: 2,
+          specs: [],
+          stockDeducted: true
+        }
+      ],
+      amount: 14,
+      status: 'pending',
+      timeline: [],
+      createdAt: Date.now() - 1000
+    })
+  }
+  res = await call(
+    'createOrder',
+    {
+      requestId: raceRequestId,
+      items: [{ dishId: raceDishId, qty: 2, specs: [] }],
+      meal: 'lunch',
+      expectedTime: '12:00',
+      mode: '在家吃'
+    },
+    'girl-openid'
+  )
+  beforeAdd = null
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.id, raceOrderId)
+  assert.strictEqual(res.data.no, '888')
+  assert.strictEqual(res.data._requestToken, undefined)
+  // 本次请求扣的 2 份已回滚，只保留抢先那一单的扣减
+  res = await call('getDish', { id: raceDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 3)
+  res = await call('getOrders', {}, 'girl-openid')
+  assert.strictEqual(
+    res.data.filter(order => order.requestId === raceRequestId).length,
+    1
+  )
+  await call('cancelOrder', { id: raceOrderId }, 'girl-openid')
+  res = await call('getDish', { id: raceDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 5)
+  await call('deleteDish', { id: raceDishId }, 'admin-openid')
+
+  // 写单成功但响应丢失：认出是自己写的单，不能回滚库存，重试仍返回同一单
+  res = await call(
+    'saveDish',
+    {
+      name: '响应丢失菜',
+      desc: '',
+      price: 5,
+      categoryId: 'staple',
+      tags: [],
+      spicyLevels: [],
+      addons: [],
+      color: '#FFD23F',
+      meals: ['lunch'],
+      status: 'on',
+      stock: 5,
+      isRecommended: false
+    },
+    'admin-openid'
+  )
+  const lostDishId = res.data.id
+  const lostRequestId = 'smoke-lost-1'
+  const lostOrderId = orderIdFor('girl-openid', lostRequestId)
+  const lostPayload = {
+    requestId: lostRequestId,
+    items: [{ dishId: lostDishId, qty: 1, specs: [] }],
+    meal: 'lunch',
+    expectedTime: '12:00',
+    mode: '在家吃'
+  }
+  afterAdd = name => {
+    if (name === 'orders') {
+      throw new Error('模拟响应超时')
+    }
+  }
+  res = await call('createOrder', lostPayload, 'girl-openid')
+  afterAdd = null
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.id, lostOrderId)
+  assert.strictEqual(res.data._requestToken, undefined)
+  res = await call('getDish', { id: lostDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 4)
+  res = await call('createOrder', lostPayload, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.id, lostOrderId)
+  res = await call('getDish', { id: lostDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 4)
+  await call('cancelOrder', { id: lostOrderId }, 'girl-openid')
+  res = await call('getDish', { id: lostDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 5)
+  await call('deleteDish', { id: lostDishId }, 'admin-openid')
+
+  // 计价按分四舍五入；规格只保留去重后的字符串；畸形条目报错且回滚库存
+  res = await call(
+    'saveDish',
+    {
+      name: '小数计价菜',
+      desc: '',
+      price: 0.1,
+      categoryId: 'staple',
+      tags: [],
+      spicyLevels: [],
+      addons: [{ name: '加蛋', price: 0.2 }],
+      color: '#FFD23F',
+      meals: ['lunch'],
+      status: 'on',
+      stock: 5,
+      isRecommended: false
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  const decimalDishId = res.data.id
+  res = await call(
+    'createOrder',
+    {
+      items: [
+        {
+          dishId: decimalDishId,
+          qty: 3,
+          specs: ['加蛋', 123, { bad: true }, '  加蛋  ']
+        }
+      ],
+      meal: 'lunch',
+      expectedTime: '12:00',
+      mode: '在家吃'
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.items[0].price, 0.3)
+  assert.deepStrictEqual(res.data.items[0].specs, ['加蛋'])
+  assert.strictEqual(res.data.amount, 0.9)
+  res = await call('cancelOrder', { id: res.data.id }, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  res = await call(
+    'createOrder',
+    {
+      items: [
+        { dishId: decimalDishId, qty: 2, specs: [] },
+        null
+      ],
+      meal: 'lunch',
+      expectedTime: '12:00',
+      mode: '在家吃'
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.strictEqual(res.error, '订单数据不正确')
+  res = await call('getDish', { id: decimalDishId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 5)
+  await call('deleteDish', { id: decimalDishId }, 'admin-openid')
 
   // 口味档案
   res = await call('getMyProfile', {}, 'girl-openid')

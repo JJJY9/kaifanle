@@ -1,3 +1,4 @@
+const crypto = require('crypto')
 const cloud = require('wx-server-sdk')
 const seed = require('./seed')
 const tpl = require('./templates')
@@ -230,6 +231,8 @@ function withId(doc) {
   const result = Object.assign({}, doc, { id: doc._id })
   // _openid 只在服务端做归属校验用，不需要发给客户端
   delete result._openid
+  // 幂等写入的内部标记，不下发给客户端
+  delete result._requestToken
   // 成本是掌勺人的经营数据，不下发给任何订单读取方
   if (Array.isArray(result.items)) {
     result.items = result.items.map(item => {
@@ -317,6 +320,42 @@ async function reserveOrderSeq() {
     seq: Number((fresh.data && fresh.data.orderSeq) || 1),
     fallback: true
   }
+}
+
+// 幂等下单的确定性订单 _id：同一个用户同一个 requestId 只会对应一条订单文档，
+// 并发重试时由数据库的唯一 _id 保证只有一次写入成功。
+function requestOrderDocId(openid, requestId) {
+  return (
+    'req_' +
+    crypto
+      .createHash('sha256')
+      .update(String(openid || '') + ':' + String(requestId || ''))
+      .digest('hex')
+      .slice(0, 32)
+  )
+}
+
+// 按 requestId 找已落库的订单；写单报错后可能刚被并发请求写入，留一点重试余量。
+async function findOrderByRequestId(openid, requestId, retries) {
+  const maxAttempts = retries || 1
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const existing = await db
+        .collection('orders')
+        .where({ _openid: openid, requestId })
+        .limit(1)
+        .get()
+      if (existing.data && existing.data.length) {
+        return existing.data[0]
+      }
+    } catch (e) {
+      console.warn('[api] findOrderByRequestId failed:', e)
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)))
+    }
+  }
+  return null
 }
 
 // 可在云函数环境变量里配置 ADMIN_OPENIDS（逗号分隔）固定管理员，
@@ -2914,18 +2953,9 @@ async function createOrder(payload, openid) {
   // 同一个下单请求重试（例如超时但订单已写入）直接返回原订单，避免重复扣库存
   const requestId = String((payload && payload.requestId) || '').slice(0, 64)
   if (requestId) {
-    try {
-      const existing = await db
-        .collection('orders')
-        .where({ _openid: openid, requestId })
-        .limit(1)
-        .get()
-      if (existing.data && existing.data.length) {
-        return withId(existing.data[0])
-      }
-    } catch (e) {
-      // 去重查询失败不阻断下单，服务端库存与订单仍会做基本校验
-      console.warn('[api] createOrder dedupe failed:', e)
+    const existing = await findOrderByRequestId(openid, requestId, 1)
+    if (existing) {
+      return withId(existing)
     }
   }
 
@@ -3028,6 +3058,9 @@ async function createOrder(payload, openid) {
 
   try {
     for (const raw of payload.items) {
+      if (!raw || typeof raw !== 'object') {
+        throw new Error('订单数据不正确')
+      }
       const dish = dishMap[raw.dishId]
       if (!dish) {
         throw new Error('有菜品已经下架了，请刷新菜单')
@@ -3061,12 +3094,26 @@ async function createOrder(payload, openid) {
         decremented.push({ id: dish._id, qty })
       }
 
-      const specs = Array.isArray(raw.specs) ? raw.specs.slice(0, 10) : []
+      const specs = Array.isArray(raw.specs)
+        ? raw.specs
+            .filter(spec => typeof spec === 'string' && spec.trim())
+            .map(spec => spec.trim().slice(0, 20))
+            .filter((spec, index, list) => list.indexOf(spec) === index)
+            .slice(0, 10)
+        : []
       // 服务端按菜品单价 + 已选加料重新计价，不信任客户端传来的价格
+      const basePrice = Number(dish.price)
+      if (!isFinite(basePrice) || basePrice < 0) {
+        throw new Error(`${dish.name} 价格异常，请联系掌柜`)
+      }
       const addonSum = (dish.addons || [])
         .filter(addon => specs.indexOf(addon.name) > -1)
-        .reduce((sum, addon) => sum + addon.price, 0)
-      const unitPrice = dish.price + addonSum
+        .reduce(
+          (sum, addon) => sum + Math.max(0, Number(addon.price) || 0),
+          0
+        )
+      // 金额统一按分四舍五入，避免 0.1+0.2 这类浮点尾数进入订单
+      const unitPrice = Math.round((basePrice + addonSum) * 100) / 100
       const note = String(raw.note || '').slice(0, 50)
 
       items.push({
@@ -3082,13 +3129,16 @@ async function createOrder(payload, openid) {
           : [],
         stockDeducted
       })
-      amount += unitPrice * qty
+      amount = Math.round((amount + unitPrice * qty) * 100) / 100
     }
   } catch (err) {
     await rollbackStock(decremented)
     throw err
   }
 
+  let order = null
+  let orderId = ''
+  let attemptToken = ''
   try {
     let buyerProfile = { dislikes: [], tastes: [] }
     try {
@@ -3108,7 +3158,7 @@ async function createOrder(payload, openid) {
     const orderNo =
       String(seqInfo.seq).padStart(3, '0') +
       (seqInfo.fallback ? '-' + Math.random().toString(36).slice(2, 5) : '')
-    const order = {
+    order = {
       _openid: openid,
       no: orderNo,
       items,
@@ -3129,12 +3179,43 @@ async function createOrder(payload, openid) {
       timeline: [{ status: 'pending', title: STEP_TITLES.pending, time: now }],
       createdAt: now
     }
+    const addData = Object.assign({}, order)
     if (requestId) {
-      order.requestId = requestId
+      // 确定性 _id 让并发重试只有一次写入能成功；token 用来认出自己写的那一单
+      attemptToken = crypto.randomBytes(8).toString('hex')
+      addData._id = requestOrderDocId(openid, requestId)
+      addData.requestId = requestId
+      addData._requestToken = attemptToken
     }
 
-    const addRes = await db.collection('orders').add({ data: order })
+    try {
+      const addRes = await db.collection('orders').add({ data: addData })
+      orderId = addRes._id
+    } catch (addErr) {
+      // 写单报错时先确认订单是否其实已经落库：
+      // - 并发重试时另一个请求先写入（_id 相同），本次要回滚自己的扣减并返回那一单
+      // - 写入成功但响应丢失时，用 _requestToken 认出自己写的单，不能回滚库存
+      const existing = requestId
+        ? await findOrderByRequestId(openid, requestId, 3)
+        : null
+      if (existing && requestId && existing._requestToken === attemptToken) {
+        orderId = existing._id
+      } else if (existing) {
+        await rollbackStock(decremented)
+        return withId(existing)
+      } else {
+        throw addErr
+      }
+    }
+  } catch (err) {
+    // 取号或写入订单失败时，把已经扣掉的库存补回去
+    await rollbackStock(decremented)
+    console.error('[api] createOrder rollback:', decremented, err)
+    throw err
+  }
 
+  // 订单已落库：库存日志和通知都是附属动作，失败不影响这单，也不能再回滚库存
+  try {
     for (const item of items) {
       if (item.stockDeducted) {
         await logStock({
@@ -3142,8 +3223,8 @@ async function createOrder(payload, openid) {
           dishName: item.name,
           delta: -Number(item.qty || 0),
           source: 'order',
-          orderId: addRes._id,
-          orderNo
+          orderId,
+          orderNo: order.no
         })
       }
     }
@@ -3162,14 +3243,11 @@ async function createOrder(payload, openid) {
         )
       }
     }
-
-    return withId(Object.assign({}, order, { _id: addRes._id }))
-  } catch (err) {
-    // 取号或写入订单失败时，把已经扣掉的库存补回去
-    await rollbackStock(decremented)
-    console.error('[api] createOrder rollback:', decremented, err)
-    throw err
+  } catch (postErr) {
+    console.warn('[api] createOrder post-commit failed:', orderId, postErr)
   }
+
+  return withId(Object.assign({}, order, { _id: orderId }))
 }
 
 async function rollbackStock(items) {
