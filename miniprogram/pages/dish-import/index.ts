@@ -1,44 +1,17 @@
-import type { Category, MealId } from '../../services/types'
+import type { Category } from '../../services/types'
 import { getCategories, getDishes, saveDish } from '../../services/api'
+import { parseDishImportRows } from '../../utils/dish-parse'
 
 const COLORS = ['#FFD23F', '#2D9CFF', '#FF6B35', '#FF5C8A', '#2FBF71']
 const EXAMPLE_TEXT =
   '番茄炒蛋,12,小炒,午晚,20,5\n紫菜蛋花汤,6,汤羹,午晚\n豆浆,3,饮品,早,50,1.5'
 
-interface ParsedRow {
-  name: string
-  price: number
-  categoryName: string
-  categoryId: string
-  meals: MealId[]
-  mealsText: string
-  stock: number
-  stockText: string
-  cost: number
-  costText: string
-  error: string
-}
-
-function parseMeals(text: string): MealId[] {
-  const value = String(text || '')
-  const meals: MealId[] = []
-  if (value.indexOf('早') > -1) {
-    meals.push('breakfast')
-  }
-  if (value.indexOf('午') > -1) {
-    meals.push('lunch')
-  }
-  if (value.indexOf('晚') > -1) {
-    meals.push('dinner')
-  }
-  return meals.length ? meals : ['lunch', 'dinner']
-}
-
 Page({
   data: {
     text: '',
-    parsed: [] as ParsedRow[],
+    parsed: [] as ReturnType<typeof parseDishImportRows>,
     categories: [] as Category[],
+    categoryLoadFailed: false,
     importing: false,
     result: ''
   },
@@ -50,10 +23,15 @@ Page({
   async loadCategories() {
     try {
       const categories = await getCategories()
-      this.setData({ categories }, () => this.parse())
+      this.setData({ categories, categoryLoadFailed: false }, () => this.parse())
     } catch (e) {
-      // 分类加载失败时保留空列表，预览会提示分类错误
+      // 分类加载失败时保留原列表；首次失败在预览区上方提示可重试
+      this.setData({ categoryLoadFailed: true }, () => this.parse())
     }
+  },
+
+  onRetryCategories() {
+    this.loadCategories()
   },
 
   onText(e: any) {
@@ -65,72 +43,7 @@ Page({
   },
 
   parse() {
-    const categoryMap: Record<string, Category> = {}
-    ;(this.data.categories || []).forEach(category => {
-      categoryMap[category.name] = category
-    })
-    const rows = String(this.data.text || '')
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean)
-      .map(line => {
-        const parts = line.split(/[,，\t]/).map(part => part.trim())
-        const name = String(parts[0] || '').slice(0, 20)
-        const priceRaw = String(parts[1] || '').trim()
-        const price = Number(priceRaw)
-        const categoryName = String(parts[2] || '主食').slice(0, 8)
-        const category = categoryMap[categoryName]
-        const meals = parseMeals(parts[3] || '')
-        const stockRaw = String(parts[4] || '').trim()
-        const stockValue = Number(stockRaw)
-        const stock = !stockRaw
-          ? -1
-          : isFinite(stockValue) &&
-            stockValue >= 0 &&
-            stockValue <= 9999
-          ? Math.floor(stockValue)
-          : -1
-        const costRaw = String(parts[5] || '').trim()
-        const costValue = Number(costRaw)
-        const cost = costRaw ? Math.round(costValue * 100) / 100 : 0
-        let error = ''
-        if (!name) {
-          error = '缺少菜名'
-        } else if (!priceRaw) {
-          error = '缺少价格'
-        } else if (!isFinite(price) || price < 0 || price > 999) {
-          error = '价格不对'
-        } else if (!category) {
-          error = `分类「${categoryName}」不存在`
-        } else if (
-          stockRaw &&
-          (!isFinite(stockValue) || stockValue < 0 || stockValue > 9999)
-        ) {
-          error = '库存不对'
-        } else if (
-          costRaw &&
-          (!isFinite(costValue) || costValue < 0 || costValue > 999)
-        ) {
-          error = '成本不对'
-        }
-        return {
-          name,
-          price: isFinite(price) ? price : 0,
-          categoryName,
-          categoryId: category ? category.id : '',
-          meals,
-          mealsText: meals
-            .map(meal =>
-              meal === 'breakfast' ? '早餐' : meal === 'lunch' ? '午餐' : '晚餐'
-            )
-            .join('/'),
-          stock,
-          stockText: stock < 0 ? '不限量' : `${stock} 份`,
-          cost,
-          costText: cost > 0 ? `¥${cost}` : '成本未填',
-          error
-        }
-      })
+    const rows = parseDishImportRows(this.data.text, this.data.categories)
     this.setData({ parsed: rows })
   },
 
@@ -150,7 +63,10 @@ Page({
       const existing = await getDishes()
       const names: Record<string, boolean> = {}
       existing.forEach(dish => {
-        names[dish.name] = true
+        const dishName = String((dish && dish.name) || '').trim()
+        if (dishName) {
+          names[dishName] = true
+        }
       })
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i]

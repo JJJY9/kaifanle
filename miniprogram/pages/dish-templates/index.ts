@@ -43,16 +43,23 @@ Page({
     onlyMissing: false,
     keyword: '',
     searchHistory: readSearchHistory(),
+    totalCount: ALL_TEMPLATES.length,
     missingCount: 0,
     summaryText: '',
     addingText: '',
     loading: true,
+    loadFailed: false,
     adding: false,
     addingName: '',
     lastErrorText: ''
   },
 
   onShow() {
+    this.load()
+  },
+
+  onRetryLoad() {
+    this.setData({ loading: true, loadFailed: false })
     this.load()
   },
 
@@ -104,6 +111,13 @@ Page({
       )
         ? savedCategory
         : 'all'
+      if (activeCategory !== savedCategory) {
+        try {
+          wx.setStorageSync(CATEGORY_KEY, activeCategory)
+        } catch (e) {
+          // 记忆写回失败不影响本次筛选
+        }
+      }
       this.setData(
         {
           templates,
@@ -113,12 +127,14 @@ Page({
           summaryText: missingCount
             ? `还有 ${missingCount} 道可以添加`
             : '模板里的菜都已添加',
-          loading: false
+          loading: false,
+          loadFailed: false
         },
         () => this.applyFilter()
       )
     } catch (e: any) {
-      this.setData({ loading: false })
+      const hasData = (this.data.templates || []).length > 0
+      this.setData({ loading: false, loadFailed: !hasData })
       wx.showToast({
         title: String((e && e.message) || '加载失败').slice(0, 40),
         icon: 'none'
@@ -208,9 +224,9 @@ Page({
       if (!keyword) {
         return true
       }
-      const haystack = `${template.name} ${template.desc} ${
-        template.recipe || ''
-      }`.toLowerCase()
+      const haystack = `${template.name} ${template.desc} ${(
+        template.tags || []
+      ).join(' ')} ${template.recipe || ''}`.toLowerCase()
       return haystack.indexOf(keyword) > -1
     })
     this.setData({ displayTemplates })
@@ -226,7 +242,8 @@ Page({
     wx.navigateTo({ url: '/pages/dish-import/index' })
   },
 
-  onCustomAdd() {    wx.navigateTo({ url: '/pages/dish-edit/index' })
+  onCustomAdd() {
+    wx.navigateTo({ url: '/pages/dish-edit/index' })
   },
 
   toInput(template: any): DishInput {

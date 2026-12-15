@@ -9,15 +9,12 @@ import { formatDate } from '../../utils/format'
 import { backAfter } from '../../utils/nav'
 import { prepareImageForUpload } from '../../utils/image'
 import { USE_CLOUD } from '../../config'
+import { splitDishList } from '../../utils/dish-parse'
 
 const COLORS = ['#FFD23F', '#2D9CFF', '#FF6B35', '#FF5C8A', '#2FBF71']
 
-function splitList(text: string): string[] {
-  return String(text || '')
-    .split(/[,，、\s]+/)
-    .map(item => item.trim())
-    .filter(Boolean)
-    .slice(0, 5)
+function asArray(value: any): any[] {
+  return Array.isArray(value) ? value : []
 }
 
 function buildStockLogView(log: any) {
@@ -40,6 +37,7 @@ function buildStockLogView(log: any) {
 
 Page({
   _presetName: '',
+  _addonSeq: 0,
   data: {
     id: '',
     isEdit: false,
@@ -163,8 +161,9 @@ Page({
           .catch(() => {})
       }
       const colorIndex = COLORS.indexOf(dish.color)
+      const dishMeals = asArray(dish.meals)
       const mealChecked: Record<string, boolean> = {}
-      ;(dish.meals || []).forEach(meal => {
+      dishMeals.forEach(meal => {
         mealChecked[meal] = true
       })
       const stockValue =
@@ -185,11 +184,11 @@ Page({
         stock: String(stockValue),
         stockBase: stockValue,
         categoryId: dish.categoryId,
-        selectedMeals: dish.meals || [],
+        selectedMeals: dishMeals,
         mealChecked,
-        tagsText: dish.tags.join('，'),
-        spicyText: dish.spicyLevels.join('，'),
-        addons: (dish.addons || []).map((addon, index) => ({
+        tagsText: asArray(dish.tags).join('，'),
+        spicyText: asArray(dish.spicyLevels).join('，'),
+        addons: asArray(dish.addons).map((addon, index) => ({
           key: addon.id || `k${index}`,
           id: addon.id,
           name: addon.name,
@@ -198,9 +197,9 @@ Page({
         colorIndex: colorIndex > -1 ? colorIndex : 0,
         image: dish.image || '',
         recipe: dish.recipe || '',
-        ingredientsText: (dish.ingredients || []).join('\n'),
-        allergensText: (dish.allergens || []).join('，'),
-        priceHistory: (dish.priceHistory || [])
+        ingredientsText: asArray(dish.ingredients).join('\n'),
+        allergensText: asArray(dish.allergens).join('，'),
+        priceHistory: asArray(dish.priceHistory)
           .slice(-3)
           .reverse()
           .map(item => ({
@@ -323,9 +322,10 @@ Page({
   },
 
   onAddAddon() {
+    this._addonSeq = (this._addonSeq || 0) + 1
     this.setData({
       addons: this.data.addons.concat({
-        key: 'k' + Date.now(),
+        key: 'n' + this._addonSeq,
         id: '',
         name: '',
         price: ''
@@ -335,16 +335,25 @@ Page({
 
   onAddonName(e: any) {
     const index = Number(e.currentTarget.dataset.index)
+    if (!(index >= 0 && index < this.data.addons.length)) {
+      return
+    }
     this.setData({ [`addons[${index}].name`]: e.detail.value })
   },
 
   onAddonPrice(e: any) {
     const index = Number(e.currentTarget.dataset.index)
+    if (!(index >= 0 && index < this.data.addons.length)) {
+      return
+    }
     this.setData({ [`addons[${index}].price`]: e.detail.value })
   },
 
   onRemoveAddon(e: any) {
     const index = Number(e.currentTarget.dataset.index)
+    if (!(index >= 0 && index < this.data.addons.length)) {
+      return
+    }
     const addons = this.data.addons.slice()
     addons.splice(index, 1)
     this.setData({ addons })
@@ -375,6 +384,9 @@ Page({
   },
 
   async onToggleStockLogs() {
+    if (this.data.stockLogsLoading) {
+      return
+    }
     if (this.data.stockLogsAll) {
       this.setData({
         stockLogsAll: false,
@@ -382,7 +394,7 @@ Page({
       })
       return
     }
-    if (this.data.stockLogs.length >= 15 || this.data.stockLogsLoading) {
+    if (this.data.stockLogs.length >= 15) {
       this.setData({
         stockLogsAll: true,
         stockLogsView: this.data.stockLogs
@@ -466,6 +478,9 @@ Page({
   },
 
   onRemoveImage() {
+    if (this.data.uploading) {
+      return
+    }
     this.setData({ image: '' })
   },
 
@@ -477,14 +492,23 @@ Page({
       wx.showToast({ title: '菜品还没加载好，先重试', icon: 'none' })
       return
     }
+    if (this.data.uploading) {
+      wx.showToast({ title: '图片上传中，稍等一下', icon: 'none' })
+      return
+    }
 
     const name = this.data.name.trim()
-    const price = Number(this.data.price)
+    const priceText = String(this.data.price || '').trim()
+    const price = Number(priceText)
     if (!name) {
       wx.showToast({ title: '给菜起个名字吧', icon: 'none' })
       return
     }
-    if (!isFinite(price) || price < 0 || price > 999) {
+    if (name.length > 20) {
+      wx.showToast({ title: '菜名最多 20 个字', icon: 'none' })
+      return
+    }
+    if (!priceText || !isFinite(price) || price < 0 || price > 999) {
       wx.showToast({ title: '价格需要是 0-999 的数字', icon: 'none' })
       return
     }
@@ -498,9 +522,10 @@ Page({
       wx.showToast({ title: '先选一个分类', icon: 'none' })
       return
     }
-    const stock = Number(this.data.stock)
-    if (!isFinite(stock) || stock < -1 || stock > 9999) {
-      wx.showToast({ title: '库存填 -1 或 0-9999', icon: 'none' })
+    const stockText = String(this.data.stock || '').trim()
+    const stock = Number(stockText)
+    if (!/^-?\d+$/.test(stockText) || stock < -1 || stock > 9999) {
+      wx.showToast({ title: '库存填 -1 或 0-9999 的整数', icon: 'none' })
       return
     }
     if (!this.data.selectedMeals.length) {
@@ -510,11 +535,12 @@ Page({
 
     const addons = this.data.addons
       .filter(addon => addon.name.trim())
+      .slice(0, 10)
       .map((addon, index) => ({
         // 重新编号，避免删掉再加后 id 重复
         id: `a${index + 1}`,
-        name: addon.name.trim(),
-        price: Math.max(0, Number(addon.price) || 0)
+        name: addon.name.trim().slice(0, 10),
+        price: Math.min(999, Math.max(0, Number(addon.price) || 0))
       }))
 
     const payload: DishInput = {
@@ -525,13 +551,13 @@ Page({
       cost,
       priceBase: this.data.priceBase,
       categoryId: this.data.categoryId,
-      tags: splitList(this.data.tagsText),
-      spicyLevels: splitList(this.data.spicyText),
+      tags: splitDishList(this.data.tagsText, 5, 8),
+      spicyLevels: splitDishList(this.data.spicyText, 5, 4),
       addons,
       color: this.data.colors[this.data.colorIndex],
       meals: this.data.selectedMeals,
       status: this.data.status as DishInput['status'],
-      stock: Math.floor(stock),
+      stock,
       stockBase: this.data.stockBase,
       isRecommended: this.data.isRecommended,
       image: this.data.image,
@@ -541,7 +567,7 @@ Page({
         .map(line => line.trim().slice(0, 30))
         .filter(Boolean)
         .slice(0, 15),
-      allergens: splitList(this.data.allergensText).slice(0, 6)
+      allergens: splitDishList(this.data.allergensText, 6, 10)
     }
 
     this.setData({ saving: true })

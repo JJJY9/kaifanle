@@ -54,6 +54,19 @@
   font-weight: 800;
 }
 
+.import-fail {
+  display: inline-flex;
+  margin-top: 12rpx;
+  margin-right: 12rpx;
+  padding: 4rpx 16rpx;
+  background: #FDECE6;
+  border: 2rpx solid #D9431C;
+  border-radius: 999rpx;
+  color: #D9431C;
+  font-size: 20rpx;
+  font-weight: 800;
+}
+
 .preview {
   padding: 20rpx 24rpx;
   margin-bottom: 22rpx;
