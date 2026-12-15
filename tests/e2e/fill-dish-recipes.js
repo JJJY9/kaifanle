@@ -1,5 +1,5 @@
 // 给线上已有菜品补充做法（只填空缺，不覆盖手写做法）
-// 用法：node scripts/fill-dish-recipes.js ws://127.0.0.1:9420
+// 用法：node tests/e2e/fill-dish-recipes.js ws://127.0.0.1:9420
 const automator = require('miniprogram-automator')
 const seed = require('../../cloudfunctions/api/seed')
 

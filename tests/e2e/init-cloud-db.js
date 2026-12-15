@@ -7,7 +7,7 @@
  *   2. api 云函数已部署
  *   3. 已执行：cli auto --project <项目路径> --auto-port 9420
  *
- * 用法：node scripts/init-cloud-db.js [ws://127.0.0.1:9421]
+ * 用法：node tests/e2e/init-cloud-db.js [ws://127.0.0.1:9421]
  */
 const automator = require('miniprogram-automator')
 

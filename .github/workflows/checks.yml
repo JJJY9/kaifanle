@@ -27,3 +27,9 @@ jobs:
         run: node tests/e2e/smoke-cloud.js
       - name: TypeScript typecheck
         run: npx tsc --noEmit
+      - name: TypeScript strict lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Build check
+        run: npm run build

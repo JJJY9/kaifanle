@@ -1,6 +1,6 @@
 /**
  * 在开发者工具里直接调用云函数，用于部署后验证。
- * 用法：node scripts/cloud-call.js <action> [jsonPayload] [wsEndpoint]
+ * 用法：node tests/e2e/cloud-call.js <action> [jsonPayload] [wsEndpoint]
  */
 const automator = require('miniprogram-automator')
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -10,7 +10,7 @@ const payload = process.argv[3] ? JSON.parse(process.argv[3]) : {}
 const wsEndpoint = process.argv[4] || 'ws://127.0.0.1:9420'
 
 if (!action) {
-  console.error('用法: node scripts/cloud-call.js <action> [jsonPayload] [wsEndpoint]')
+  console.error('用法: node tests/e2e/cloud-call.js <action> [jsonPayload] [wsEndpoint]')
   process.exit(1)
 }
 

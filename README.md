@@ -199,6 +199,9 @@ node tests/e2e/init-cloud-db.js ws://127.0.0.1:9420
 ## 自检
 
 ```bash
+npm test           # 单测（node:test）
+npm run lint       # 严格类型检查
+npm run build      # 类型检查 + 小程序结构校验
 node scripts/check-project.js
 node tests/e2e/smoke-cloud.js
 npx -p typescript tsc --noEmit

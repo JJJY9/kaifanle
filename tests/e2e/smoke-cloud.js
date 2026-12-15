@@ -2,7 +2,7 @@
 /**
  * 云函数本地冒烟测试：用内存数据库桩替代 wx-server-sdk，
  * 覆盖初始化、菜单读取、下单计价、权限校验、状态流转、售罄拦截。
- * 用法：node scripts/smoke-cloud.js
+ * 用法：node tests/e2e/smoke-cloud.js
  */
 const assert = require('assert')
 const path = require('path')
@@ -308,6 +308,7 @@ Module._load = function (request, parent, isMain) {
 // 打开订阅消息开关，验证通知逻辑（模板 ID 仅在测试进程内存里改）
 const templatesPath = path.join(
   __dirname,
+  '..',
   '..',
   'cloudfunctions',
   'api',
