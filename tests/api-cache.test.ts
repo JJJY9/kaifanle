@@ -236,3 +236,44 @@ test('rateOrder / updateOrderStatus: 清空待评价与活动订单缓存', asyn
   assert.equal(countCalls('getMyActiveOrder'), 2)
   assert.equal(countCalls('getMyPendingReviewCount'), 3)
 })
+
+test('getOrdersInRange: 云函数未部署新动作时退回 getAllOrders 并按区间过滤', async () => {
+  reset()
+  const api = freshApi()
+  const inRange = {
+    id: 'o-in',
+    status: 'completed',
+    createdAt: new Date(2026, 11, 10, 12, 0).getTime()
+  }
+  const outRange = {
+    id: 'o-out',
+    status: 'completed',
+    createdAt: new Date(2026, 11, 1, 12, 0).getTime()
+  }
+  cloudHandler = async (action: string) => {
+    if (action === 'getOrdersInRange') {
+      throw new Error('未知操作: getOrdersInRange')
+    }
+    if (action === 'getAllOrders') {
+      return [inRange, outRange]
+    }
+    throw new Error('unexpected cloud call: ' + action)
+  }
+  const list = await api.getOrdersInRange('2026-12-09', '2026-12-11')
+  assert.equal(list.map((order: any) => order.id).join(','), 'o-in')
+  assert.equal(countCalls('getOrdersInRange'), 1)
+  assert.equal(countCalls('getAllOrders'), 1)
+
+  // 新动作可用时直接返回，不再调 getAllOrders
+  reset()
+  const api2 = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getOrdersInRange') {
+      return [inRange]
+    }
+    throw new Error('unexpected cloud call: ' + action)
+  }
+  const list2 = await api2.getOrdersInRange('2026-12-09', '2026-12-11')
+  assert.equal(list2.map((order: any) => order.id).join(','), 'o-in')
+  assert.equal(countCalls('getAllOrders'), 0)
+})

@@ -2,6 +2,7 @@ import * as demo from './demo'
 import { USE_CLOUD } from '../config'
 import { dishEmoji } from '../utils/dish-emoji'
 import { DISH_ART } from '../utils/dish-art-map'
+import { dateInputString } from '../utils/format'
 import type {
   BackupData,
   Business,
@@ -414,7 +415,26 @@ export async function getOrdersInRange(
   endDate: string
 ): Promise<Order[]> {
   if (USE_CLOUD) {
-    return callApi<Order[]>('getOrdersInRange', { startDate, endDate })
+    try {
+      return await callApi<Order[]>('getOrdersInRange', {
+        startDate,
+        endDate
+      })
+    } catch (e: any) {
+      // 云端尚未部署新动作时退回 getAllOrders（最多最近 100 单），导出不至于直接报错
+      if (String((e && e.message) || '').indexOf('未知操作') > -1) {
+        const all = await getAllOrders()
+        return all.filter(order => {
+          const ts = Number(order.createdAt)
+          if (!isFinite(ts) || ts <= 0) {
+            return false
+          }
+          const key = dateInputString(new Date(ts))
+          return key >= startDate && key <= endDate
+        })
+      }
+      throw e
+    }
   }
   return demo.getOrdersInRange(startDate, endDate)
 }
