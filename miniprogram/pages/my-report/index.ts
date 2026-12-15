@@ -1,14 +1,9 @@
 import { getMyStats, getOrdersPage } from '../../services/api'
 import { fitTextByWidth } from '../../utils/canvas-text'
-import { dateInputString } from '../../utils/format'
+import { summarizeFootprint } from '../../utils/footprint'
+import type { FootprintDish } from '../../utils/footprint'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { getPixelRatio } from '../../utils/system'
-
-interface FootprintDish {
-  name: string
-  qty: number
-  amount: number
-}
 
 Page({
   data: {
@@ -55,121 +50,49 @@ Page({
     )
     try {
       const statsPromise = getMyStats()
+      // 分页提前返回或失败时，避免 stats 请求的拒绝变成未处理异常
+      statsPromise.catch(() => {})
       const orders: any[] = []
+      const seen: Record<string, boolean> = {}
       let before: number | undefined
       for (let page = 0; page < 10; page++) {
         const res = await getOrdersPage(before, 50)
         if (seq !== this._loadSeq) {
           return
         }
-        orders.push(...(res.orders || []))
-        if (!res.hasMore || !res.nextBefore) {
+        const list = Array.isArray(res && res.orders) ? res.orders : []
+        list.forEach(order => {
+          if (!order) {
+            return
+          }
+          const key = String(order.id || (order as any)._id || '')
+          if (key && seen[key]) {
+            return
+          }
+          if (key) {
+            seen[key] = true
+          }
+          orders.push(order)
+        })
+        const nextBefore = Number(res && res.nextBefore)
+        if (!res || !res.hasMore || !nextBefore || nextBefore === before) {
           break
         }
-        before = res.nextBefore
+        before = nextBefore
       }
       const stats = await statsPromise
       if (seq !== this._loadSeq) {
         return
       }
-      const now = new Date()
-      const todayKey = dateInputString()
-      const offset = Number(this.data.monthOffset) === 1 ? 1 : 0
-      const monthRef = new Date(
-        now.getFullYear(),
-        now.getMonth() - offset,
-        1
+      const summary = summarizeFootprint(
+        orders,
+        new Date(),
+        Number(this.data.monthOffset) === 1 ? 1 : 0
       )
-      const monthPrefix = `${monthRef.getFullYear()}-${String(
-        monthRef.getMonth() + 1
-      ).padStart(2, '0')}`
-      const effectiveDate = (order: any) => {
-        if (order.scheduledDate) {
-          return order.scheduledDate
-        }
-        const date = new Date(order.createdAt)
-        return `${date.getFullYear()}-${String(
-          date.getMonth() + 1
-        ).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-      }
-      const monthly = orders.filter(order => {
-        const date = effectiveDate(order)
-        return (
-          date.indexOf(monthPrefix + '-') === 0 &&
-          (offset > 0 || date <= todayKey)
-        )
-      })
-      const active = monthly.filter(order => order.status !== 'cancelled')
-      const spend = active.reduce(
-        (sum, order) => sum + Number(order.amount || 0),
-        0
-      )
-      const dishMap: Record<string, FootprintDish> = {}
-      active.forEach(order => {
-        ;(order.items || []).forEach(item => {
-          const name = item.name || '未命名'
-          if (!dishMap[name]) {
-            dishMap[name] = { name, qty: 0, amount: 0 }
-          }
-          const qty = Number(item.qty || 0)
-          dishMap[name].qty += qty
-          dishMap[name].amount += Number(item.price || 0) * qty
-        })
-      })
-      const topDishes = Object.keys(dishMap)
-        .map(name => ({
-          ...dishMap[name],
-          amount: Number(dishMap[name].amount.toFixed(2))
-        }))
-        .sort((a, b) => b.qty - a.qty || b.amount - a.amount)
-        .slice(0, 5)
-      const currentPrefix = `${now.getFullYear()}-${String(
-        now.getMonth() + 1
-      ).padStart(2, '0')}`
-      // 成就进度始终按「当前自然月」统计，不随用户切换查看上月而跳动
-      const currentActive = orders.filter(order => {
-        const date = effectiveDate(order)
-        return (
-          order.status !== 'cancelled' &&
-          date.indexOf(currentPrefix + '-') === 0 &&
-          date <= todayKey
-        )
-      })
-      const streakOf = (list: any[]) => {
-        const dayNumbers = Array.from(
-          new Set(list.map(order => effectiveDate(order)))
-        )
-          .map(date => {
-            const parts = String(date).split('-').map(Number)
-            return Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000
-          })
-          .filter(day => Number.isFinite(day))
-          .sort((a, b) => a - b)
-        let best = 0
-        let run = 0
-        let previous = -2
-        dayNumbers.forEach(day => {
-          run = day === previous + 1 ? run + 1 : 1
-          previous = day
-          best = Math.max(best, run)
-        })
-        return best
-      }
-      const rated = active.filter(order => Number(order.rating) > 0)
-      const avgRating = rated.length
-        ? Number(
-            (
-              rated.reduce((sum, order) => sum + Number(order.rating), 0) /
-              rated.length
-            ).toFixed(1)
-          )
-        : 0
-      const streakDays = streakOf(active)
-      const currentStreakDays = streakOf(currentActive)
-      const currentRatedCount = currentActive.filter(
-        order => Number(order.rating) > 0
-      ).length
-      const totalOrders = Number(stats.total || 0)
+      const totalOrders = Number((stats && stats.total) || 0)
+      const statsFavorite = stats && stats.favorite ? String(stats.favorite) : ''
+      const hasStatsFavorite =
+        Boolean(statsFavorite) && statsFavorite !== '还没点过'
       const achievements = [
         {
           key: 'first',
@@ -192,60 +115,57 @@ Page({
           icon: '📅',
           label: '当月常客',
           desc: '当月 3 单',
-          progress: `${Math.min(currentActive.length, 3)}/3`,
-          earned: currentActive.length >= 3
+          progress: `${Math.min(summary.currentOrders, 3)}/3`,
+          earned: summary.currentOrders >= 3
         },
         {
           key: 'streak',
           icon: '🔥',
           label: '连吃三天',
           desc: '连吃 3 天',
-          progress: `${Math.min(currentStreakDays, 3)}/3`,
-          earned: currentStreakDays >= 3
+          progress: `${Math.min(summary.currentStreakDays, 3)}/3`,
+          earned: summary.currentStreakDays >= 3
         },
         {
           key: 'rater',
           icon: '⭐',
           label: '爱夸厨子',
           desc: '评价 1 次',
-          progress: `${Math.min(currentRatedCount, 1)}/1`,
-          earned: currentRatedCount >= 1
+          progress: `${Math.min(summary.currentRatedCount, 1)}/1`,
+          earned: summary.currentRatedCount >= 1
         },
         {
           key: 'king',
           icon: '👑',
           label: '当月干饭王',
           desc: '当月 10 单',
-          progress: `${Math.min(currentActive.length, 10)}/10`,
-          earned: currentActive.length >= 10
+          progress: `${Math.min(summary.currentOrders, 10)}/10`,
+          earned: summary.currentOrders >= 10
         },
         {
           key: 'favorite',
           icon: '💗',
           label: '有偏爱',
           desc: '点出最常吃',
-          progress:
-            stats.favorite && stats.favorite !== '还没点过' ? '1/1' : '0/1',
-          earned: Boolean(stats.favorite && stats.favorite !== '还没点过')
+          progress: hasStatsFavorite ? '1/1' : '0/1',
+          earned: hasStatsFavorite
         }
       ]
       const achievementDone = achievements.filter(item => item.earned).length
       this.setData({
         loading: false,
         posterPath: '',
-        monthOffset: offset,
-        monthText: `${monthRef.getFullYear()} 年 ${
-          monthRef.getMonth() + 1
-        } 月`,
-        monthLabel: offset === 1 ? '上月' : '本月',
-        monthOrders: active.length,
-        monthSpend: Number(spend.toFixed(2)),
-        totalOrders: Number(stats.total || 0),
-        favorite: stats.favorite || '',
-        topDishes,
-        ratedCount: rated.length,
-        avgRating,
-        streakDays,
+        monthOffset: summary.monthOffset,
+        monthText: summary.monthText,
+        monthLabel: summary.monthLabel,
+        monthOrders: summary.monthOrders,
+        monthSpend: summary.monthSpend,
+        totalOrders,
+        favorite: summary.favorite,
+        topDishes: summary.topDishes,
+        ratedCount: summary.ratedCount,
+        avgRating: summary.avgRating,
+        streakDays: summary.streakDays,
         achievements,
         achievementDone
       })
@@ -276,6 +196,8 @@ Page({
     if (this.data.posterMaking) {
       return
     }
+    // 记录本轮加载序号：生成期间切换月份/重新加载后，旧海报作废不再展示
+    const seq = this._loadSeq
     this.setData({ posterMaking: true })
     try {
       const canvas: any = await new Promise((resolve, reject) => {
@@ -292,6 +214,10 @@ Page({
             }
           })
       })
+      if (seq !== this._loadSeq) {
+        this.setData({ posterMaking: false })
+        return
+      }
       const dpr = getPixelRatio()
       const width = 600
       const height = 800
@@ -379,14 +305,20 @@ Page({
           fail: reject
         } as any)
       })
+      if (seq !== this._loadSeq) {
+        this.setData({ posterMaking: false })
+        return
+      }
       this.setData({ posterMaking: false, posterPath: path })
       wx.showToast({ title: '足迹图已生成', icon: 'none' })
     } catch (e: any) {
       this.setData({ posterMaking: false })
-      wx.showToast({
-        title: String((e && e.message) || '生成失败').slice(0, 40),
-        icon: 'none'
-      })
+      if (seq === this._loadSeq) {
+        wx.showToast({
+          title: String((e && e.message) || '生成失败').slice(0, 40),
+          icon: 'none'
+        })
+      }
     }
   },
 

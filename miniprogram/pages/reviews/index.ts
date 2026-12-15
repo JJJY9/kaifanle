@@ -1,38 +1,7 @@
-import { getOrders } from '../../services/api'
+import { getOrdersPage } from '../../services/api'
 import { mealName } from '../../utils/constants'
-import { dishEmoji } from '../../utils/dish-emoji'
-import {
-  dateInputString,
-  dateLabel,
-  formatTime,
-  itemSummary
-} from '../../utils/format'
-
-const RATINGS = [
-  { value: 3, emoji: '😋', label: '好吃', tone: 'good' },
-  { value: 2, emoji: '🙂', label: '一般', tone: 'normal' },
-  { value: 1, emoji: '😵', label: '翻车', tone: 'bad' }
-]
-
-interface ReviewView {
-  id: string
-  no: string
-  dateText: string
-  mealText: string
-  meal: string
-  timeText: string
-  rating: number
-  emoji: string
-  label: string
-  tone: string
-  feedback: string
-  tags: string[]
-  images: string[]
-  reply: string
-  replyTime: string
-  dishes: string
-  amount: number
-}
+import { buildReviewView, ratingMeta } from '../../utils/review-view'
+import type { ReviewView } from '../../utils/review-view'
 
 Page({
   data: {
@@ -69,9 +38,34 @@ Page({
     }
     this.setData({ error: '' })
     try {
-      const orders = await getOrders()
-      if (seq !== this._loadSeq) {
-        return
+      // 云端 getOrders 只返回最近 50 单，评价汇总改走分页（最多 10 页 500 单）避免老评价丢失
+      const orders: any[] = []
+      const seen: Record<string, boolean> = {}
+      let before: number | undefined
+      for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
+        const res = await getOrdersPage(before, 50)
+        if (seq !== this._loadSeq) {
+          return
+        }
+        const list = Array.isArray(res && res.orders) ? res.orders : []
+        list.forEach(order => {
+          if (!order) {
+            return
+          }
+          const key = String(order.id || (order as any)._id || '')
+          if (key && seen[key]) {
+            return
+          }
+          if (key) {
+            seen[key] = true
+          }
+          orders.push(order)
+        })
+        const nextBefore = Number(res && res.nextBefore)
+        if (!res || !res.hasMore || !nextBefore || nextBefore === before) {
+          break
+        }
+        before = nextBefore
       }
       const reviews: ReviewView[] = orders
         .filter(
@@ -81,53 +75,11 @@ Page({
         )
         .sort(
           (a, b) =>
-            Number(b.ratedAt || b.createdAt || 0) -
-            Number(a.ratedAt || a.createdAt || 0)
+            (Number(b.ratedAt || b.createdAt) || 0) -
+            (Number(a.ratedAt || a.createdAt) || 0)
         )
-        .map(order => {
-          const rating = RATINGS.find(
-            item => item.value === Number(order.rating)
-          )!
-          const date =
-            order.scheduledDate || dateInputString(new Date(order.createdAt))
-          return {
-            id: order.id,
-            no: order.no,
-            dateText: dateLabel(date),
-            mealText: mealName(order.meal),
-            meal: order.meal,
-            timeText: formatTime(order.ratedAt || order.createdAt),
-            rating: rating.value,
-            emoji: rating.emoji,
-            label: rating.label,
-            tone: rating.tone,
-            feedback: String(order.feedback || '').trim(),
-            tags: Array.isArray(order.ratingTags)
-              ? order.ratingTags.slice(0, 4)
-              : [],
-            images: Array.isArray(order.ratingImages)
-              ? order.ratingImages.slice(0, 3)
-              : [],
-            reply: String(order.ownerReply || '').trim(),
-            replyTime: order.ownerReplyAt
-              ? formatTime(order.ownerReplyAt)
-              : '',
-            dishes: (() => {
-              const items = order.items || []
-              const shown = items
-                .slice(0, 3)
-                .map(item => `${dishEmoji(item.name)}${item.name}`)
-                .join('、')
-              if (!items.length) {
-                return itemSummary([])
-              }
-              return items.length > 3
-                ? `${shown} 等 ${items.length} 样`
-                : shown
-            })(),
-            amount: Number(order.amount || 0)
-          }
-        })
+        .map(order => buildReviewView(order))
+        .filter((view): view is ReviewView => Boolean(view))
       const good = reviews.filter(review => review.rating === 3).length
       const replies = reviews.filter(review => review.reply).length
       const stats = {
@@ -218,10 +170,8 @@ Page({
       this.data.sort === 'rating'
         ? matched.sort((a, b) => b.rating - a.rating)
         : matched
-    const label =
-      filter === 'all'
-        ? ''
-        : (RATINGS.find(item => String(item.value) === filter) || {}).label
+    const matchedMeta = filter === 'all' ? null : ratingMeta(Number(filter))
+    const label = matchedMeta ? matchedMeta.label : ''
     const imageSuffix = this.data.onlyImages ? '带图的' : ''
     const replySuffix = this.data.onlyReplied ? '有回复的' : ''
     const mealPrefix =

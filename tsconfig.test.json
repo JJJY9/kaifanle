@@ -20,6 +20,8 @@
     "miniprogram/utils/dish-view.ts",
     "miniprogram/utils/system.ts",
     "miniprogram/utils/dish-emoji.ts",
+    "miniprogram/utils/footprint.ts",
+    "miniprogram/utils/review-view.ts",
     "miniprogram/utils/dish-art-map.ts",
     "miniprogram/store/cart.ts",
     "miniprogram/store/favorites.ts",
