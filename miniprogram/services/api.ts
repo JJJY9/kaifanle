@@ -43,9 +43,13 @@ async function callApi<T>(action: string, payload?: any): Promise<T> {
     name: 'api',
     data: { action, payload: payload || {} }
   })
-  const result = (res && res.result) || {}
-  if (result.ok === false) {
-    const message = String(result.error || '云函数调用失败')
+  const result = res && res.result
+  if (!result || typeof result !== 'object' || result.ok === undefined) {
+    throw new Error('云函数调用失败')
+  }
+  if (result.ok !== true) {
+    const raw = result.error
+    const message = String((raw && raw.message) || raw || '云函数调用失败')
     // 把云端额度错误翻译成人话
     if (
       /EXCEED_REQUEST_LIMIT|OutOfReadRequestQuota|exceed request limit/i.test(
@@ -71,6 +75,11 @@ let activeOrderCacheVersion = 0
 function invalidateActiveOrderCache() {
   activeOrderCache = null
   activeOrderCacheVersion += 1
+}
+
+function invalidateOrderCaches() {
+  lastOrderCache = null
+  invalidateActiveOrderCache()
 }
 let expiringCouponsCache: { at: number; count: number } | null = null
 let pendingReviewCache: { at: number; count: number } | null = null
@@ -388,8 +397,7 @@ export async function acceptPendingOrders(): Promise<{
   const result = USE_CLOUD
     ? await callApi<{ done: number; total: number }>('acceptPendingOrders')
     : await demo.acceptPendingOrders()
-  invalidateActiveOrderCache()
-  lastOrderCache = null
+  invalidateOrderCaches()
   return result
 }
 
@@ -424,8 +432,8 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   const order = USE_CLOUD
     ? await callApi<Order>('createOrder', payload)
     : await demo.createOrder(payload)
-  lastOrderCache = null
-  invalidateActiveOrderCache()
+  invalidateOrderCaches()
+  invalidateDishCache()
   myStatsCache = null
   dishStatsCache = {}
   return order
@@ -438,8 +446,8 @@ export async function cancelOrder(
   const order = USE_CLOUD
     ? await callApi<Order | null>('cancelOrder', { id, reason })
     : await demo.cancelOrder(id, reason)
-  lastOrderCache = null
-  invalidateActiveOrderCache()
+  invalidateOrderCaches()
+  invalidateDishCache()
   myStatsCache = null
   dishStatsCache = {}
   return order
@@ -449,10 +457,11 @@ export async function updateOrderNote(
   id: string,
   note: string
 ): Promise<Order | null> {
-  if (USE_CLOUD) {
-    return callApi<Order | null>('updateOrderNote', { id, note })
-  }
-  return demo.updateOrderNote(id, note)
+  const order = USE_CLOUD
+    ? await callApi<Order | null>('updateOrderNote', { id, note })
+    : await demo.updateOrderNote(id, note)
+  invalidateOrderCaches()
+  return order
 }
 
 export async function sendOrderMessage(
@@ -464,6 +473,7 @@ export async function sendOrderMessage(
       id,
       content
     })
+    invalidateActiveOrderCache()
     return res.message
   }
   return demo.sendOrderMessage(id, content)
@@ -474,23 +484,23 @@ export async function updateOrderSlot(
   meal: MealId,
   scheduledDate: string
 ): Promise<Order | null> {
-  if (USE_CLOUD) {
-    return callApi<Order | null>('updateOrderSlot', {
-      id,
-      meal,
-      scheduledDate
-    })
-  }
-  return demo.updateOrderSlot(id, meal, scheduledDate)
+  const order = USE_CLOUD
+    ? await callApi<Order | null>('updateOrderSlot', {
+        id,
+        meal,
+        scheduledDate
+      })
+    : await demo.updateOrderSlot(id, meal, scheduledDate)
+  invalidateOrderCaches()
+  return order
 }
 
 export async function urgeOrder(id: string): Promise<Order | null> {
-  if (USE_CLOUD) {
-    const order = await callApi<Order | null>('urgeOrder', { id })
-    invalidateActiveOrderCache()
-    return order
-  }
-  return demo.urgeOrder(id)
+  const order = USE_CLOUD
+    ? await callApi<Order | null>('urgeOrder', { id })
+    : await demo.urgeOrder(id)
+  invalidateOrderCaches()
+  return order
 }
 
 export async function rateOrder(
@@ -511,6 +521,7 @@ export async function rateOrder(
     : await demo.rateOrder(id, rating, feedback, tags, images)
   pendingReviewCache = null
   dishStatsCache = {}
+  invalidateOrderCaches()
   return order
 }
 
@@ -519,10 +530,11 @@ export async function replyRating(
   reply: string,
   ratedAt?: number
 ): Promise<Order | null> {
-  if (USE_CLOUD) {
-    return callApi<Order | null>('replyRating', { id, reply, ratedAt })
-  }
-  return demo.replyRating(id, reply, ratedAt)
+  const order = USE_CLOUD
+    ? await callApi<Order | null>('replyRating', { id, reply, ratedAt })
+    : await demo.replyRating(id, reply, ratedAt)
+  invalidateOrderCaches()
+  return order
 }
 
 export async function updateOrderStatus(
@@ -537,7 +549,8 @@ export async function updateOrderStatus(
         reason
       })
     : await demo.updateOrderStatus(id, status, reason)
-  invalidateActiveOrderCache()
+  invalidateOrderCaches()
+  pendingReviewCache = null
   dishStatsCache = {}
   return order
 }
@@ -664,10 +677,12 @@ export async function saveEatenCloud(
 
 export async function saveMyProfile(
   payload: UserProfile
-): Promise<UserProfile> {  if (USE_CLOUD) {
+): Promise<UserProfile> {
+  if (USE_CLOUD) {
     const result = await callApi<UserProfile>('saveMyProfile', payload)
     specialDaysCache = null
     mySpecialDaysCache = null
+    mySpecialDaysWindowCache = {}
     myProfileCache = null
     return result
   }

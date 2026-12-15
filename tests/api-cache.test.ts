@@ -1,0 +1,238 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+declare const require: any
+
+const storage: Record<string, any> = {}
+let calls: Array<{ action: string; payload: any }> = []
+let cloudHandler: (action: string, payload: any) => Promise<any> = async () => {
+  throw new Error('unexpected cloud call')
+}
+let rawEnabled = false
+let rawResponse: any = undefined
+
+;(globalThis as any).wx = {
+  getStorageSync(key: string) {
+    return Object.prototype.hasOwnProperty.call(storage, key)
+      ? storage[key]
+      : ''
+  },
+  setStorageSync(key: string, value: any) {
+    storage[key] = value
+  },
+  removeStorageSync(key: string) {
+    delete storage[key]
+  },
+  cloud: {
+    async callFunction(options: any) {
+      const data = (options && options.data) || {}
+      const action = data.action
+      const payload = data.payload || {}
+      calls.push({ action, payload })
+      if (rawEnabled) {
+        return rawResponse
+      }
+      const result = await cloudHandler(action, payload)
+      return { result: { ok: true, data: result } }
+    }
+  }
+}
+
+function reset() {
+  calls = []
+  rawEnabled = false
+  rawResponse = undefined
+  cloudHandler = async () => {
+    throw new Error('unexpected cloud call')
+  }
+  Object.keys(storage).forEach(key => delete storage[key])
+}
+
+function freshApi(): any {
+  const path = require.resolve('../miniprogram/services/api')
+  delete require.cache[path]
+  return require('../miniprogram/services/api')
+}
+
+function countCalls(action: string): number {
+  return calls.filter(item => item.action === action).length
+}
+
+function todayKey(): string {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+}
+
+async function expectError(fn: () => Promise<any>, pattern: RegExp) {
+  let message = ''
+  try {
+    await fn()
+  } catch (e: any) {
+    message = String((e && e.message) || e)
+  }
+  assert.ok(pattern.test(message), `期望报错匹配 ${pattern}，实际 "${message}"`)
+}
+
+test('callApi: 云函数返回缺失/缺少 ok 时抛错而不是静默返回 undefined', async () => {
+  reset()
+  const api = freshApi()
+  rawEnabled = true
+
+  rawResponse = undefined
+  await expectError(() => api.getCategories(), /云函数调用失败/)
+
+  rawResponse = {}
+  await expectError(() => api.getCategories(), /云函数调用失败/)
+
+  rawResponse = { result: undefined }
+  await expectError(() => api.getCategories(), /云函数调用失败/)
+
+  rawResponse = { result: { data: [] } }
+  await expectError(() => api.getCategories(), /云函数调用失败/)
+
+  rawResponse = { result: { ok: false, error: { message: '自定义错误' } } }
+  await expectError(() => api.getCategories(), /自定义错误/)
+
+  rawResponse = { result: { ok: false, error: 'EXCEED_REQUEST_LIMIT' } }
+  await expectError(
+    () => api.getCategories(),
+    /今天的云端读取额度用完了，0 点后恢复/
+  )
+
+  rawResponse = { result: { ok: true, data: [{ id: 'c1', name: '家常' }] } }
+  const list = await api.getCategories()
+  assert.deepEqual(list, [{ id: 'c1', name: '家常' }])
+})
+
+test('updateOrderSlot / updateOrderNote / sendOrderMessage: 清空活动订单与最近订单缓存', async () => {
+  reset()
+  const api = freshApi()
+  const order = { id: 'o1', meal: 'lunch', scheduledDate: '2026-12-15' }
+  cloudHandler = async (action: string) => {
+    if (action === 'getMyActiveOrder' || action === 'getLastOrder') {
+      return order
+    }
+    return order
+  }
+
+  await api.getMyActiveOrder()
+  await api.getMyActiveOrder()
+  await api.getLastOrder()
+  await api.getLastOrder()
+  assert.equal(countCalls('getMyActiveOrder'), 1)
+  assert.equal(countCalls('getLastOrder'), 1)
+
+  await api.updateOrderSlot('o1', 'dinner', '2026-12-16')
+  await api.getMyActiveOrder()
+  await api.getLastOrder()
+  assert.equal(countCalls('getMyActiveOrder'), 2)
+  assert.equal(countCalls('getLastOrder'), 2)
+
+  await api.updateOrderNote('o1', '少辣')
+  await api.getMyActiveOrder()
+  await api.getLastOrder()
+  assert.equal(countCalls('getMyActiveOrder'), 3)
+  assert.equal(countCalls('getLastOrder'), 3)
+
+  await api.sendOrderMessage('o1', '快好了吗')
+  await api.getMyActiveOrder()
+  await api.getLastOrder()
+  assert.equal(countCalls('getMyActiveOrder'), 4)
+  assert.equal(countCalls('getLastOrder'), 3)
+})
+
+test('createOrder / cancelOrder: 清空菜品缓存以便刷新库存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getDishes') {
+      return [{ id: 'd1', name: '番茄炒蛋', categoryId: 'c1', status: 'on' }]
+    }
+    if (action === 'createOrder' || action === 'cancelOrder') {
+      return { id: 'o1', no: 'A001' }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  const first = await api.getDishes()
+  assert.equal(first.length, 1)
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 1)
+
+  await api.createOrder({} as any)
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 2)
+
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 2)
+
+  await api.cancelOrder('o1')
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 3)
+})
+
+test('saveMyProfile: 清空特殊日缓存（含自定义窗口缓存）', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string, payload: any) => {
+    if (action === 'getMySpecialDays') {
+      return {
+        today: todayKey(),
+        windowDays: Number(payload.windowDays || 30),
+        days: []
+      }
+    }
+    if (action === 'saveMyProfile') {
+      return payload
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getMySpecialDays(false, 7)
+  await api.getMySpecialDays(false, 7)
+  assert.equal(countCalls('getMySpecialDays'), 1)
+
+  await api.getMySpecialDays()
+  await api.getMySpecialDays()
+  assert.equal(countCalls('getMySpecialDays'), 2)
+
+  await api.saveMyProfile({ nickname: '小满' } as any)
+  await api.getMySpecialDays(false, 7)
+  assert.equal(countCalls('getMySpecialDays'), 3)
+  await api.getMySpecialDays()
+  assert.equal(countCalls('getMySpecialDays'), 4)
+})
+
+test('rateOrder / updateOrderStatus: 清空待评价与活动订单缓存', async () => {
+  reset()
+  const api = freshApi()
+  const order = { id: 'o1', status: 'completed' }
+  cloudHandler = async (action: string) => {
+    if (action === 'getMyPendingReviewCount') {
+      return { count: 1 }
+    }
+    if (action === 'getMyActiveOrder') {
+      return order
+    }
+    return order
+  }
+
+  await api.getMyPendingReviewCount()
+  await api.getMyPendingReviewCount()
+  assert.equal(countCalls('getMyPendingReviewCount'), 1)
+
+  await api.rateOrder('o1', 3, '好吃')
+  await api.getMyPendingReviewCount()
+  assert.equal(countCalls('getMyPendingReviewCount'), 2)
+
+  await api.getMyActiveOrder()
+  await api.getMyActiveOrder()
+  assert.equal(countCalls('getMyActiveOrder'), 1)
+
+  await api.updateOrderStatus('o1', 'completed')
+  await api.getMyActiveOrder()
+  await api.getMyPendingReviewCount()
+  assert.equal(countCalls('getMyActiveOrder'), 2)
+  assert.equal(countCalls('getMyPendingReviewCount'), 3)
+})
