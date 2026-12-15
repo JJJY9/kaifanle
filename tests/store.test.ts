@@ -144,6 +144,43 @@ test('cart 同 key 加购合并数量并刷新价格，金额按分取整', () =
   assert.equal(store.getTotal(), 37.05)
 })
 
+test('cart 单道菜数量上限 20：合并与改数量都不超过服务端限制', () => {
+  resetStorage()
+  const store = new CartStore()
+  assert.equal(store.add(makeLine({ qty: 15 })), 15)
+  assert.equal(store.add(makeLine({ qty: 10 })), 5)
+  const key = store.getLines()[0].key
+  assert.equal(store.getLines()[0].qty, 20)
+  assert.equal(store.add(makeLine({ qty: 1 })), 0)
+  assert.equal(store.getLines()[0].qty, 20)
+  store.changeQty(key, 1)
+  assert.equal(store.getLines()[0].qty, 20)
+  store.changeQty(key, 0.5)
+  assert.equal(store.getLines()[0].qty, 20)
+  store.changeQty(key, -1.5)
+  assert.equal(store.getLines()[0].qty, 20)
+  store.changeQty(key, -5)
+  assert.equal(store.getLines()[0].qty, 15)
+  store.changeQty(key, -15)
+  assert.equal(store.getLines().length, 0)
+})
+
+test('cart 旧数据迁移：超过 20 份或合并后超限的数量夹到 20', () => {
+  resetStorage()
+  storage.kfl_cart_v1 = JSON.stringify([
+    { dishId: 'd01', name: 'A', price: 9.9, qty: 25, specs: [], note: '' },
+    { dishId: 'd02', name: 'B', price: 8, qty: 12, specs: [], note: '' },
+    { dishId: 'd02', name: 'B', price: 8, qty: 12, specs: [], note: '' },
+    { dishId: 'd03', name: 'C', price: 6, qty: 2.7, specs: [], note: '' }
+  ])
+  const store = new CartStore()
+  const lines = store.getLines()
+  assert.equal(lines.length, 3)
+  assert.equal(lines[0].qty, 20)
+  assert.equal(lines[1].qty, 20)
+  assert.equal(lines[2].qty, 2)
+})
+
 test('cart 改数量容错：非法 delta 不产生 NaN，减到 0 移除', () => {
   resetStorage()
   const store = new CartStore()

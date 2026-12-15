@@ -17,6 +17,7 @@ import {
   roundMoney
 } from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
+import { MAX_LINE_QTY, MAX_ORDER_LINES } from '../../utils/order-rules'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 
 const TIME_OPTIONS: Record<MealId, string[]> = {
@@ -335,6 +336,12 @@ Page({
         } else if (dish.status === 'soldout' || dish.stock === 0) {
           reason = '这一餐卖完了'
         } else if (
+          typeof dish.stock === 'number' &&
+          dish.stock >= 0 &&
+          line.qty > dish.stock
+        ) {
+          reason = `只剩 ${dish.stock} 份`
+        } else if (
           !Array.isArray(dish.meals) ||
           dish.meals.indexOf(meal) === -1
         ) {
@@ -611,9 +618,17 @@ Page({
     if (this.data.submitting) {
       return
     }
-    this.newRequestId()
     const key = e.currentTarget.dataset.key
     const delta = Number(e.currentTarget.dataset.delta)
+    const line = (this.data.lines || []).find((item: any) => item.key === key)
+    if (line && delta > 0 && Number(line.qty) >= MAX_LINE_QTY) {
+      wx.showToast({
+        title: `单道菜最多 ${MAX_LINE_QTY} 份`,
+        icon: 'none'
+      })
+      return
+    }
+    this.newRequestId()
     cart.changeQty(key, delta)
     if (!cart.getLines().length) {
       wx.navigateBack({ delta: 1 })
@@ -654,6 +669,13 @@ Page({
     }
     if (this.data.slotInvalidCount) {
       wx.showToast({ title: '先把不供应的菜移掉', icon: 'none' })
+      return
+    }
+    if (this.data.lines.length > MAX_ORDER_LINES) {
+      wx.showToast({
+        title: `一次最多点 ${MAX_ORDER_LINES} 道菜，先减掉几道`,
+        icon: 'none'
+      })
       return
     }
     if (this.data.closed) {

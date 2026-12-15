@@ -1,5 +1,6 @@
 import type { CartLine, MealId } from '../services/types'
 import { currentMeal, dateInputString, roundMoney } from '../utils/format'
+import { MAX_LINE_QTY, clampLineQty } from '../utils/order-rules'
 
 type Listener = (lines: CartLine[]) => void
 
@@ -16,8 +17,14 @@ function normalizeDate(value: any): string {
     : dateInputString()
 }
 
-function lineKey(line: CartLine): string {
+export function cartLineKey(
+  line: Pick<CartLine, 'date' | 'meal' | 'dishId' | 'specs' | 'note'>
+): string {
   return [line.date, line.meal, line.dishId, line.specs.join('|'), line.note].join('::')
+}
+
+function lineKey(line: CartLine): string {
+  return cartLineKey(line)
 }
 
 export class CartStore {
@@ -41,7 +48,7 @@ export class CartStore {
                 specs: Array.isArray(line.specs) ? line.specs.map(String) : [],
                 note: typeof line.note === 'string' ? line.note : '',
                 price: roundMoney(line.price),
-                qty: Math.max(1, Number(line.qty) || 1)
+                qty: clampLineQty(line.qty)
               }
               next.key = lineKey(next)
               return next
@@ -51,7 +58,7 @@ export class CartStore {
           migrated.forEach(line => {
             const found = merged.find(item => item.key === line.key)
             if (found) {
-              found.qty += line.qty
+              found.qty = clampLineQty(found.qty + line.qty)
             } else {
               merged.push(line)
             }
@@ -72,38 +79,47 @@ export class CartStore {
     }
   }
 
-  add(line: CartLine): void {
+  // 返回实际加入的数量：同 key 合并后单道菜上限 MAX_LINE_QTY，超出部分不再累加
+  add(line: CartLine): number {
     const next: CartLine = {
       ...line,
       specs: Array.isArray(line.specs) ? line.specs.map(String) : [],
       note: typeof line.note === 'string' ? line.note : '',
       price: roundMoney(line.price),
-      qty: Math.max(1, Number(line.qty) || 1)
+      qty: clampLineQty(line.qty)
     }
     const key = lineKey(next)
     next.key = key
     const found = this.lines.find(item => item.key === key)
+    let added = 0
     if (found) {
-      found.qty += next.qty
+      added = Math.min(next.qty, MAX_LINE_QTY - found.qty)
+      if (added > 0) {
+        found.qty += added
+      }
       found.price = next.price
       found.name = next.name
       found.color = next.color
     } else {
+      added = next.qty
       this.lines.push(next)
     }
     this.persist()
     this.emit()
+    return added
   }
 
   changeQty(key: string, delta: number): void {
     const line = this.lines.find(item => item.key === key)
     const step = Number(delta)
-    if (!line || !Number.isFinite(step) || step === 0) {
+    if (!line || !Number.isInteger(step) || step === 0) {
       return
     }
-    line.qty += step
-    if (!Number.isFinite(line.qty) || line.qty <= 0) {
+    const nextQty = line.qty + step
+    if (!Number.isFinite(nextQty) || nextQty <= 0) {
       this.lines = this.lines.filter(item => item.key !== key)
+    } else {
+      line.qty = Math.min(MAX_LINE_QTY, nextQty)
     }
     this.persist()
     this.emit()

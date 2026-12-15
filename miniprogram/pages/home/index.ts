@@ -14,7 +14,7 @@ import {
   getMyStats,
   urgeOrder
 } from '../../services/api'
-import { cart } from '../../store/cart'
+import { cart, cartLineKey } from '../../store/cart'
 import { eatenText, getLastEatenMap, syncEatenFromCloud } from '../../store/eaten'
 import { favorites } from '../../store/favorites'
 import { MEALS, STATUS_TEXT, mealName } from '../../utils/constants'
@@ -29,6 +29,7 @@ import {
   itemSummary,
   roundMoney
 } from '../../utils/format'
+import { MAX_LINE_QTY, addBlockedReason } from '../../utils/order-rules'
 import { addOrderToCart } from '../../utils/reorder'
 import { sameDayWaitText } from '../../utils/wait'
 
@@ -172,6 +173,7 @@ Page({
   _etaTimer: null as any,
   _etaDate: '',
   _visible: false,
+  _loadedSlot: '',
 
   onLoad() {
     const app = getApp()
@@ -414,6 +416,7 @@ Page({
           return text ? { ...dish, lastEatenText: text } : dish
         })
       this._available = available
+      this._loadedSlot = `${meal}|${date}`
       this._categories = categories
       this._baseEmptyDesc =
         USE_CLOUD && available.length === 0
@@ -535,9 +538,15 @@ Page({
           noticeExpanded: false,
           recommendText:
             (business && business.recommendText) || '今日推荐',
-          searchResults: this.filterDishes(this.data.keyword)
+          searchResults: this.filterDishes(this.data.keyword),
+          // 跨零点后 selectedDate 可能还是昨天，这里跟随后端查询用的日期
+          selectedDate: date,
+          menuDateLabel: menuDateText(date, today)
         },
-        () => this.renderSections()
+        () => {
+          this.renderSections()
+          this.updateCartBadge()
+        }
       )
     } catch (e: any) {
       if (seq !== this._loadSeq) {
@@ -552,6 +561,7 @@ Page({
         message.indexOf('exceed request limit') > -1
       // 失败时清掉上一餐次/上一次成功加载的菜，避免旧菜单挂在新餐次下面
       this._available = []
+      this._loadedSlot = ''
       this._baseEmptyDesc = ''
       this.setData({
         loading: false,
@@ -597,8 +607,13 @@ Page({
   },
 
   onSelectDate(e: any) {
-    const date = e.detail.value
-    if (!date || date === this.data.selectedDate) {
+    const date = String((e && e.detail && e.detail.value) || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date === this.data.selectedDate) {
+      return
+    }
+    const today = this.data.todayDate || dateInputString()
+    const maxDate = this.data.maxDate || date
+    if (date < today || date > maxDate) {
       return
     }
     if (this._pendingReorder && this._pendingReorder.date !== date) {
@@ -622,6 +637,16 @@ Page({
       return
     }
     this.onSelectDate({ detail: { value: date } })
+  },
+
+  // 当前点餐槽位：跨零点后 selectedDate 还停在昨天时按今天算，避免加进过期分组
+  currentSlot(): { meal: MealId; date: string } {
+    const today = dateInputString()
+    const selected = this.data.selectedDate
+    return {
+      meal: this.data.selectedMeal,
+      date: selected && selected >= today ? selected : today
+    }
   },
 
   updateCartBadge() {
@@ -1542,8 +1567,15 @@ Page({
     if (!dish) {
       return
     }
-    if (dish.status === 'soldout' || dish.stock === 0) {
-      wx.showToast({ title: '这一道卖完啦', icon: 'none' })
+    const slot = this.currentSlot()
+    const blocked = addBlockedReason(
+      dish,
+      this._available,
+      this._loadedSlot,
+      `${slot.meal}|${slot.date}`
+    )
+    if (blocked) {
+      wx.showToast({ title: blocked, icon: 'none' })
       return
     }
     if (
@@ -1553,10 +1585,25 @@ Page({
       this.openSku(dish)
       return
     }
+    const key = cartLineKey({
+      date: slot.date,
+      meal: slot.meal,
+      dishId: dish.id,
+      specs: [],
+      note: ''
+    })
+    const existing = cart.getLines().find(line => line.key === key)
+    if (existing && existing.qty >= MAX_LINE_QTY) {
+      wx.showToast({
+        title: `这道菜最多点 ${MAX_LINE_QTY} 份`,
+        icon: 'none'
+      })
+      return
+    }
     cart.add({
       key: '',
-      meal: this.data.selectedMeal,
-      date: this.data.selectedDate,
+      meal: slot.meal,
+      date: slot.date,
       dishId: dish.id,
       name: dish.name,
       price: dish.price,
@@ -1583,8 +1630,15 @@ Page({
     if (!dish) {
       return
     }
-    if (dish.status === 'soldout' || dish.stock === 0) {
-      wx.showToast({ title: '今天卖完啦', icon: 'none' })
+    const slot = this.currentSlot()
+    const blocked = addBlockedReason(
+      dish,
+      this._available,
+      this._loadedSlot,
+      `${slot.meal}|${slot.date}`
+    )
+    if (blocked) {
+      wx.showToast({ title: blocked, icon: 'none' })
       return
     }
     this.setData({ activeDish: dish, skuVisible: true })
@@ -1609,14 +1663,45 @@ Page({
   },
 
   onSkuAdd(e: any) {
-    cart.add({
-      ...e.detail.line,
-      meal: this.data.selectedMeal,
-      date: this.data.selectedDate
+    const line = e && e.detail && e.detail.line
+    if (!line || !line.dishId) {
+      return
+    }
+    const slot = this.currentSlot()
+    const dish =
+      (this._available || []).find(item => item.id === line.dishId) || null
+    const blocked = addBlockedReason(
+      dish,
+      this._available,
+      this._loadedSlot,
+      `${slot.meal}|${slot.date}`
+    )
+    if (blocked) {
+      this.setData({ skuVisible: false })
+      this.setTabBarHidden(false)
+      wx.showToast({ title: blocked, icon: 'none' })
+      return
+    }
+    const requested = Math.min(
+      MAX_LINE_QTY,
+      Math.max(1, Math.floor(Number(line.qty) || 1))
+    )
+    const added = cart.add({
+      ...line,
+      meal: slot.meal,
+      date: slot.date
     })
     this.setData({ skuVisible: false })
     this.setTabBarHidden(false)
-    wx.showToast({ title: '已加购', icon: 'none' })
+    wx.showToast({
+      title:
+        added < requested
+          ? added > 0
+            ? `已加购 ${added} 份，单道菜最多 ${MAX_LINE_QTY} 份`
+            : `单道菜最多 ${MAX_LINE_QTY} 份`
+          : '已加购',
+      icon: 'none'
+    })
   },
 
   onCheckout() {

@@ -7,6 +7,7 @@ import {
   roundMoney
 } from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
+import { MAX_LINE_QTY } from '../../utils/order-rules'
 
 const MEAL_ORDER: MealId[] = ['breakfast', 'lunch', 'dinner']
 
@@ -94,6 +95,17 @@ Page({
     if (!key || !delta) {
       return
     }
+    const line = cart.getLines().find(item => item.key === key)
+    if (!line) {
+      return
+    }
+    if (delta > 0 && line.qty >= MAX_LINE_QTY) {
+      wx.showToast({
+        title: `单道菜最多 ${MAX_LINE_QTY} 份`,
+        icon: 'none'
+      })
+      return
+    }
     cart.changeQty(key, delta)
     this.render()
   },
@@ -139,6 +151,10 @@ Page({
     const meal = e.currentTarget.dataset.meal
     const date = e.currentTarget.dataset.date
     if (!meal || !date) {
+      return
+    }
+    if (date < dateInputString()) {
+      wx.showToast({ title: '这一餐已过期，清掉吧', icon: 'none' })
       return
     }
     wx.navigateTo({

@@ -524,10 +524,18 @@ Page({
     if (!e || !e.detail || !e.detail.line) {
       return
     }
+    const today = dateInputString()
+    const max = new Date()
+    max.setDate(max.getDate() + 7)
+    const maxDate = dateInputString(max)
+    const orderDate =
+      this.orderDate && this.orderDate >= today && this.orderDate <= maxDate
+        ? this.orderDate
+        : today
     cart.add({
       ...e.detail.line,
       meal: this.data.orderMeal,
-      date: this.orderDate || dateInputString()
+      date: orderDate
     })
     this.setData({ skuVisible: false })
     wx.showToast({ title: '已加购', icon: 'none' })
