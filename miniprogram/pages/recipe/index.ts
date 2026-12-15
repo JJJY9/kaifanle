@@ -3,6 +3,8 @@ import { favorites } from '../../store/favorites'
 import { cart } from '../../store/cart'
 import { currentMeal, dateInputString, dateLabel } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
+import { fitTextByWidth } from '../../utils/canvas-text'
+import { clampLineQty, MAX_LINE_QTY } from '../../utils/order-rules'
 
 const STEP_PROGRESS_KEY = 'kfl_recipe_steps_v1'
 const INGREDIENT_PROGRESS_KEY = 'kfl_recipe_ingredients_v1'
@@ -86,6 +88,7 @@ Page({
   _cookTimer: null as any,
   _cookStepSeconds: 0,
   _cookTotalSeconds: 0,
+  _favUnsub: null as null | (() => void),
 
   onLoad(options: any) {
     this.dishId = options.id || ''
@@ -106,6 +109,18 @@ Page({
     this.setData({
       favorite: this.dishId ? favorites.has(this.dishId) : false
     })
+    // 规格弹层里也能点 ♡，订阅收藏变化让顶部心形实时同步
+    if (this.dishId) {
+      this._favUnsub = favorites.subscribe(() => {
+        if (!this.dishId) {
+          return
+        }
+        const favorite = favorites.has(this.dishId)
+        if (favorite !== this.data.favorite) {
+          this.setData({ favorite })
+        }
+      })
+    }
     this.load()
   },
 
@@ -369,6 +384,10 @@ Page({
 
   onUnload() {
     this.stopCookTimer()
+    if (this._favUnsub) {
+      this._favUnsub()
+      this._favUnsub = null
+    }
   },
 
   onToggleIngredient(e: any) {
@@ -521,7 +540,16 @@ Page({
   },
 
   onSkuAdd(e: any) {
-    if (!e || !e.detail || !e.detail.line) {
+    const line = e && e.detail && e.detail.line
+    if (!line || !line.dishId) {
+      return
+    }
+    if (!this.data.canOrder) {
+      this.setData({ skuVisible: false })
+      wx.showToast({
+        title: this.data.orderBlockedText || '暂时不能点',
+        icon: 'none'
+      })
       return
     }
     const today = dateInputString()
@@ -532,16 +560,31 @@ Page({
       this.orderDate && this.orderDate >= today && this.orderDate <= maxDate
         ? this.orderDate
         : today
-    cart.add({
-      ...e.detail.line,
+    const requested = clampLineQty(line.qty)
+    const added = cart.add({
+      ...line,
       meal: this.data.orderMeal,
       date: orderDate
     })
     this.setData({ skuVisible: false })
-    wx.showToast({ title: '已加购', icon: 'none' })
+    wx.showToast({
+      title:
+        added < requested
+          ? added > 0
+            ? `已加购 ${added} 份，单道菜最多 ${MAX_LINE_QTY} 份`
+            : `单道菜最多 ${MAX_LINE_QTY} 份`
+          : '已加购',
+      icon: 'none'
+    })
   },
 
   onShareAppMessage() {
+    if (!this.dishId) {
+      return {
+        title: '张饱饭堂 · 菜谱',
+        path: '/pages/recipe-list/index'
+      }
+    }
     const dish = this.data.dish
     return {
       title: dish ? `${dish.name} · 做法` : '张饱饭堂 · 菜谱',
@@ -553,7 +596,7 @@ Page({
     const dish = this.data.dish
     return {
       title: dish ? `${dish.name} · 做法` : '张饱饭堂 · 菜谱',
-      query: `id=${this.dishId}`
+      query: this.dishId ? `id=${this.dishId}` : ''
     }
   },
 
@@ -603,22 +646,13 @@ Page({
       ctx.textAlign = 'left'
       ctx.textBaseline = 'top'
       ctx.font = 'bold 46px "PingFang SC", sans-serif'
-      const name = String(dish.name || '')
-      let nameLine = name
-      if (ctx.measureText(name).width > width - 96) {
-        nameLine = name.slice(0, 11) + '…'
-      }
+      const measure = (text: string) => ctx.measureText(text).width
+      const nameLine = fitTextByWidth(dish.name, width - 96, measure)
       ctx.fillText(nameLine, 48, 400)
 
       ctx.fillStyle = '#5C5C5C'
       ctx.font = '26px "PingFang SC", sans-serif'
-      const desc = String(dish.desc || '')
-      const maxDesc = 22
-      ctx.fillText(
-        desc.length > maxDesc ? desc.slice(0, maxDesc) + '…' : desc,
-        48,
-        470
-      )
+      ctx.fillText(fitTextByWidth(dish.desc, width - 96, measure), 48, 470)
 
       ctx.fillStyle = '#111111'
       ctx.font = 'bold 44px "PingFang SC", sans-serif'
@@ -633,8 +667,12 @@ Page({
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '24px "PingFang SC", sans-serif'
         steps.forEach((step: string, index: number) => {
-          const text = step.length > 24 ? step.slice(0, 24) + '…' : step
-          ctx.fillText(`${index + 1}. ${text}`, 48, 620 + index * 40)
+          const text = fitTextByWidth(
+            `${index + 1}. ${step}`,
+            width - 96,
+            measure
+          )
+          ctx.fillText(text, 48, 620 + index * 40)
         })
       }
 
@@ -647,17 +685,11 @@ Page({
       if (posterAllergenText) {
         ctx.fillStyle = '#C0392B'
         ctx.font = '24px "PingFang SC", sans-serif'
-        const maxWidth = width - 96
-        if (ctx.measureText(posterAllergenText).width > maxWidth) {
-          let fitted = posterAllergenText
-          while (
-            fitted.length > 1 &&
-            ctx.measureText(fitted + '…').width > maxWidth
-          ) {
-            fitted = fitted.slice(0, fitted.length - 1)
-          }
-          posterAllergenText = fitted + '…'
-        }
+        posterAllergenText = fitTextByWidth(
+          posterAllergenText,
+          width - 96,
+          measure
+        )
         ctx.fillText(posterAllergenText, 48, 748)
       }
       this.setData({ posterAllergenText })

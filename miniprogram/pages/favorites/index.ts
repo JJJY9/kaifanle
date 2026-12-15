@@ -4,6 +4,7 @@ import { favorites } from '../../store/favorites'
 import { getLastEatenMap, eatenText } from '../../store/eaten'
 import { formatDate } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
+import { fitTextByWidth } from '../../utils/canvas-text'
 
 const POSTER_THEMES = [
   { name: '樱花粉', header: '#FF5C8A', row: '#FFF7DA', accent: '#FF6B35' },
@@ -156,16 +157,20 @@ Page({
           }
         })
         .filter(Boolean)
+      const nextCategory = (categories || []).some(
+        category => category.id === this.data.category
+      )
+        ? this.data.category
+        : 'all'
+      if (nextCategory !== this.data.category) {
+        writeFavoritesView(this.data.sort, nextCategory)
+      }
       this.setData(
         {
           allFavorites,
           count: allFavorites.length,
           categories: categories || [],
-          category: (categories || []).some(
-            category => category.id === this.data.category
-          )
-            ? this.data.category
-            : 'all',
+          category: nextCategory,
           loading: false,
           error: '',
           posterPath: ''
@@ -205,18 +210,26 @@ Page({
             dish => dish.categoryId === this.data.category
           )
     const matched = keyword
-      ? source.filter(dish =>
-          `${dish.name} ${dish.desc || ''} ${
-            categoryNames[dish.categoryId] || ''
-          } ${(dish.tags || []).join(' ')}`
-            .toLowerCase()
-            .indexOf(keyword) > -1
-        )
+      ? source.filter(dish => {
+          const tags = Array.isArray(dish.tags) ? dish.tags.join(' ') : ''
+          const ingredients = Array.isArray((dish as any).ingredients)
+            ? (dish as any).ingredients.join(' ')
+            : ''
+          return (
+            `${dish.name || ''} ${dish.desc || ''} ${
+              categoryNames[dish.categoryId] || ''
+            } ${tags} ${ingredients}`
+              .toLowerCase()
+              .indexOf(keyword) > -1
+          )
+        })
       : source.slice()
     const eatenMap = getLastEatenMap()
     const display =
       this.data.sort === 'price'
-        ? matched.sort((a, b) => Number(a.price) - Number(b.price))
+        ? matched.sort(
+            (a, b) => (Number(a.price) || 0) - (Number(b.price) || 0)
+          )
         : this.data.sort === 'eaten'
         ? matched.sort(
             (a: any, b: any) =>
@@ -298,7 +311,8 @@ Page({
   onTapDish(e: any) {
     const id = e.currentTarget.dataset.id
     if (id) {
-      wx.navigateTo({ url: '/pages/recipe/index?id=' + id })
+      const url = '/pages/recipe/index?id=' + id
+      wx.navigateTo({ url, fail: () => wx.redirectTo({ url }) })
     }
   },
 
@@ -313,12 +327,17 @@ Page({
   },
 
   onRandomFavorite() {
-    const pool =
-      (this.data.display && this.data.display.length
-        ? this.data.display
-        : this.data.allFavorites) || []
+    // 只从当前筛选结果里挑，筛选后为空时提示调整，而不是悄悄忽略筛选
+    const pool = this.data.display || []
     if (!pool.length) {
-      wx.showToast({ title: '还没有收藏的菜', icon: 'none' })
+      wx.showToast({
+        title: String(this.data.keyword || '').trim()
+          ? '换个关键词再试'
+          : this.data.category !== 'all'
+          ? '换个分类看看'
+          : '还没有收藏的菜',
+        icon: 'none'
+      })
       return
     }
     let pick = pool[Math.floor(Math.random() * pool.length)]
@@ -327,7 +346,8 @@ Page({
       pick = others[Math.floor(Math.random() * others.length)] || pick
     }
     this._lastRandomId = pick.id
-    wx.navigateTo({ url: '/pages/recipe/index?id=' + pick.id })
+    const url = '/pages/recipe/index?id=' + pick.id
+    wx.navigateTo({ url, fail: () => wx.redirectTo({ url }) })
   },
 
   onCopyList() {
@@ -363,13 +383,16 @@ Page({
       return
     }
     favorites.clear()
-    this.setData({
-      allFavorites: [],
-      display: [],
-      displayGroups: [],
-      count: 0,
-      posterPath: ''
-    })
+    this.setData(
+      {
+        allFavorites: [],
+        display: [],
+        displayGroups: [],
+        count: 0,
+        posterPath: ''
+      },
+      () => this.applyFilter()
+    )
     wx.showToast({ title: '已清空收藏', icon: 'none' })
   },
 
@@ -444,10 +467,7 @@ Page({
       ctx.font = 'bold 30px "PingFang SC", sans-serif'
       ctx.fillText(`♡ ${this.data.allFavorites.length}`, width - 48, 76)
 
-      const fit = (text: string, max: number) => {
-        const value = String(text || '')
-        return value.length > max ? value.slice(0, max) + '…' : value
-      }
+      const measure = (text: string) => ctx.measureText(text).width
       const items = this.data.allFavorites.slice(0, 8)
       items.forEach((dish, index) => {
         const y = 188 + index * 92
@@ -465,21 +485,31 @@ Page({
         ctx.font = '32px "PingFang SC", sans-serif'
         ctx.fillText(dish.emoji || dish.char || '🍽', 80, y + 43)
 
+        const priceText = `¥${dish.price}`
+        ctx.font = 'bold 28px "PingFang SC", sans-serif'
+        const priceWidth = measure(priceText)
+        const textMaxWidth = Math.max(80, width - 48 - priceWidth - 14 - 130)
+
         ctx.textAlign = 'left'
         ctx.fillStyle = '#111111'
         ctx.font = 'bold 26px "PingFang SC", sans-serif'
-        ctx.fillText(fit(dish.name, 12), 130, y + 32)
+        ctx.fillText(
+          fitTextByWidth(dish.name, textMaxWidth, measure),
+          130,
+          y + 32
+        )
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '20px "PingFang SC", sans-serif'
-        const subText = (dish.tags || []).length
-          ? (dish.tags || []).join(' · ')
-          : dish.desc || ''
-        ctx.fillText(fit(subText, 18), 130, y + 64)
+        const tags = Array.isArray(dish.tags) ? dish.tags : []
+        const subText = tags.length
+          ? tags.join(' · ')
+          : String(dish.desc || '')
+        ctx.fillText(fitTextByWidth(subText, textMaxWidth, measure), 130, y + 64)
 
         ctx.textAlign = 'right'
         ctx.fillStyle = theme.accent
         ctx.font = 'bold 28px "PingFang SC", sans-serif'
-        ctx.fillText(`¥${dish.price}`, width - 48, y + 42)
+        ctx.fillText(priceText, width - 48, y + 42)
       })
 
       ctx.textAlign = 'left'

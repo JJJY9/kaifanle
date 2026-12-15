@@ -218,9 +218,12 @@ Page({
             if (!kw) {
               return true
             }
-            const haystack = `${dish.name} ${dish.desc} ${dish.recipe} ${(
-              dish.ingredients || []
-            ).join(' ')}`.toLowerCase()
+            const ingredients = Array.isArray(dish.ingredients)
+              ? dish.ingredients.join(' ')
+              : ''
+            const haystack = `${dish.name || ''} ${dish.desc || ''} ${
+              dish.recipe || ''
+            } ${ingredients}`.toLowerCase()
             return haystack.indexOf(kw) > -1
           })
       }))
@@ -282,7 +285,7 @@ Page({
       pick = others[Math.floor(Math.random() * others.length)] || pick
     }
     this._lastRandomId = pick.id
-    wx.navigateTo({ url: `/pages/recipe/index?id=${pick.id}` })
+    this.openRecipe(pick.id)
   },
 
   onRetry() {
@@ -290,10 +293,23 @@ Page({
     this.load()
   },
 
+  openRecipe(id: string) {
+    if (!id) {
+      return
+    }
+    const url = `/pages/recipe/index?id=${id}`
+    wx.navigateTo({
+      url,
+      fail: () => {
+        wx.redirectTo({ url })
+      }
+    })
+  },
+
   onTapDish(e: any) {
     const id = e.currentTarget.dataset.id
     if (id) {
-      wx.navigateTo({ url: `/pages/recipe/index?id=${id}` })
+      this.openRecipe(id)
     }
   },
 
