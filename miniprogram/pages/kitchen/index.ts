@@ -25,7 +25,7 @@ import {
   STATUS_TEXT,
   mealName
 } from '../../utils/constants'
-import { formatTime, itemSummary, dateLabel, dateInputString, formatDate } from '../../utils/format'
+import { formatTime, itemSummary, dateLabel, dateInputString, formatDate, roundMoney } from '../../utils/format'
 import { orderReceiptLines, receiptText } from '../../utils/receipt'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { TEMPLATE_NEW_ORDER } from '../../config'
@@ -497,16 +497,26 @@ Page({
             effectiveDate(a).localeCompare(effectiveDate(b)) ||
             Number(a.createdAt || 0) - Number(b.createdAt || 0)
         )
-      const pendingIds = active
+      const pendingActiveIds = active
         .filter(order => order.status === 'pending')
         .map(order => order.id)
+      const pendingPreorderIds = preorderOrders
+        .filter(order => order.status === 'pending')
+        .map(order => order.id)
+      const pendingIds = pendingActiveIds.concat(pendingPreorderIds)
       const fresh =
         this._knownPending.length > 0
           ? pendingIds.filter(id => this._knownPending.indexOf(id) === -1)
           : []
       if (fresh.length) {
         wx.vibrateShort({ type: 'heavy', fail: () => {} } as any)
-        wx.showToast({ title: '来新订单啦', icon: 'none' })
+        const freshActive = fresh.some(
+          id => pendingActiveIds.indexOf(id) > -1
+        )
+        wx.showToast({
+          title: freshActive ? '来新订单啦' : '来新预订啦',
+          icon: 'none'
+        })
       }
       this._knownPending = pendingIds
       const unreadTotal = activeAll.reduce(
@@ -717,7 +727,12 @@ Page({
         .forEach(order => {
           const bucket = prepMealAllergens[order.meal] || prepMealAllergens.lunch
           ;(order.items || []).forEach((item: any) => {
-            ;(item.allergens || []).forEach((name: string) => {
+            const dish = dishById[item.dishId]
+            const allergens =
+              Array.isArray(item.allergens) && item.allergens.length
+                ? item.allergens
+                : (dish && dish.allergens) || []
+            allergens.forEach((name: string) => {
               if (name) {
                 bucket[name] = true
               }
@@ -844,9 +859,11 @@ Page({
           )[0] || ''
         weekStats = {
           count: weekOrders.length,
-          revenue: weekOrders.reduce(
-            (sum, order) => sum + Number(order.amount || 0),
-            0
+          revenue: roundMoney(
+            weekOrders.reduce(
+              (sum, order) => sum + Number(order.amount || 0),
+              0
+            )
           ),
           totalCount:
             stats && typeof stats.totalOrders === 'number'
@@ -872,7 +889,7 @@ Page({
           bars.push({
             key,
             label: WEEK_LABELS[d.getDay()],
-            amount: dayMap[key] || 0
+            amount: roundMoney(dayMap[key] || 0)
           })
         }
         const maxAmount = Math.max(
@@ -885,7 +902,7 @@ Page({
             ? Math.max(10, Math.round((bar.amount / maxAmount) * 100))
             : 4
         }))
-        weekBarTotal = bars.reduce((sum, bar) => sum + bar.amount, 0)
+        weekBarTotal = roundMoney(bars.reduce((sum, bar) => sum + bar.amount, 0))
       }
 
       // 统计请求期间可能又来了新的轮询/刷新，落盘前再确认一次
@@ -906,12 +923,6 @@ Page({
             pending: active.length,
             preorders: preorderOrders.length,
             replies: orders
-              .filter(
-                order =>
-                  order.status === 'completed' ||
-                  order.status === 'cancelled'
-              )
-              .slice(0, 10)
               .filter(
                 order =>
                   order.status === 'completed' &&
@@ -1435,6 +1446,9 @@ Page({
     }
     if (tapIndex === 4) {
       await this.onBatchRestock()
+      return
+    }
+    if (tapIndex !== 0 && tapIndex !== 1) {
       return
     }
     const status: 'on' | 'off' = tapIndex === 0 ? 'on' : 'off'
@@ -2317,13 +2331,15 @@ Page({
         : this.data.historyAll
         ? 100
         : 10
+    // 按实际展示的行统计分组单量，避免「看最近 10 单」时日期标题的 N 单多于可见行
+    const visible = matched.slice(0, limit)
     const dateCounts: Record<string, number> = {}
-    matched.forEach((order: any) => {
+    visible.forEach((order: any) => {
       const key = order.groupKey || order.dateText || ''
       dateCounts[key] = (dateCounts[key] || 0) + 1
     })
     let lastDate = ''
-    return matched.slice(0, limit).map((order: any) => {
+    return visible.map((order: any) => {
       const key = order.groupKey || order.dateText || ''
       const showDateHeader = key !== lastDate
       if (showDateHeader) {
@@ -2351,8 +2367,7 @@ Page({
       .map(name => ({ name, count: tagCount[name] }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 6)
-    const hasFilter =
-      this.data.historyOnlyPending ||
+    const hasExtraFilter =
       this.data.historyRange !== 'all' ||
       this.data.historyRating !== 'all' ||
       this.data.historyMeal !== 'all' ||
@@ -2361,7 +2376,7 @@ Page({
     this.setData({
       historyView,
       historyTags,
-      historyEmptyText: hasFilter
+      historyEmptyText: hasExtraFilter
         ? '当前筛选没有订单'
         : this.data.historyOnlyPending
         ? '没有待回复的评价'
@@ -3062,9 +3077,8 @@ Page({
       return
     }
     const valid = todayOrders.filter(order => order.status !== 'cancelled')
-    const revenue = valid.reduce(
-      (sum, order) => sum + Number(order.amount || 0),
-      0
+    const revenue = roundMoney(
+      valid.reduce((sum, order) => sum + Number(order.amount || 0), 0)
     )
     const lines = todayOrders.map(order => {
       const items = order.items

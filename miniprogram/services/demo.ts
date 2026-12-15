@@ -2276,9 +2276,12 @@ export async function saveMyProfile(
 export async function getStats(): Promise<StoreStats> {
   await delay(60)
   const orders = loadOrders()
-  const todayKey = new Date().toDateString()
+  // 与云函数一致：按用餐日期（scheduledDate，老订单回退下单日期）归当日
+  const todayKey = dateInputString()
   const today = orders.filter(
-    order => new Date(order.createdAt).toDateString() === todayKey
+    order =>
+      (order.scheduledDate ||
+        dateInputString(new Date(order.createdAt))) === todayKey
   )
   const active = today.filter(order => order.status !== 'cancelled')
   const revenue = active.reduce(
