@@ -1,4 +1,5 @@
 import { getMyStats, getOrdersPage } from '../../services/api'
+import { fitTextByWidth } from '../../utils/canvas-text'
 import { dateInputString } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { getPixelRatio } from '../../utils/system'
@@ -15,6 +16,7 @@ Page({
     error: '',
     monthOffset: 0,
     monthText: '',
+    monthLabel: '本月',
     monthOrders: 0,
     monthSpend: 0,
     totalOrders: 0,
@@ -121,6 +123,38 @@ Page({
         }))
         .sort((a, b) => b.qty - a.qty || b.amount - a.amount)
         .slice(0, 5)
+      const currentPrefix = `${now.getFullYear()}-${String(
+        now.getMonth() + 1
+      ).padStart(2, '0')}`
+      // 成就进度始终按「当前自然月」统计，不随用户切换查看上月而跳动
+      const currentActive = orders.filter(order => {
+        const date = effectiveDate(order)
+        return (
+          order.status !== 'cancelled' &&
+          date.indexOf(currentPrefix + '-') === 0 &&
+          date <= todayKey
+        )
+      })
+      const streakOf = (list: any[]) => {
+        const dayNumbers = Array.from(
+          new Set(list.map(order => effectiveDate(order)))
+        )
+          .map(date => {
+            const parts = String(date).split('-').map(Number)
+            return Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000
+          })
+          .filter(day => Number.isFinite(day))
+          .sort((a, b) => a - b)
+        let best = 0
+        let run = 0
+        let previous = -2
+        dayNumbers.forEach(day => {
+          run = day === previous + 1 ? run + 1 : 1
+          previous = day
+          best = Math.max(best, run)
+        })
+        return best
+      }
       const rated = active.filter(order => Number(order.rating) > 0)
       const avgRating = rated.length
         ? Number(
@@ -130,22 +164,11 @@ Page({
             ).toFixed(1)
           )
         : 0
-      const dayNumbers = Array.from(
-        new Set(active.map(order => effectiveDate(order)))
-      )
-        .map(date => {
-          const parts = date.split('-').map(Number)
-          return Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000
-        })
-        .sort((a, b) => a - b)
-      let streakDays = 0
-      let run = 0
-      let previous = -2
-      dayNumbers.forEach(day => {
-        run = day === previous + 1 ? run + 1 : 1
-        previous = day
-        streakDays = Math.max(streakDays, run)
-      })
+      const streakDays = streakOf(active)
+      const currentStreakDays = streakOf(currentActive)
+      const currentRatedCount = currentActive.filter(
+        order => Number(order.rating) > 0
+      ).length
       const totalOrders = Number(stats.total || 0)
       const achievements = [
         {
@@ -169,32 +192,32 @@ Page({
           icon: '📅',
           label: '当月常客',
           desc: '当月 3 单',
-          progress: `${Math.min(active.length, 3)}/3`,
-          earned: active.length >= 3
+          progress: `${Math.min(currentActive.length, 3)}/3`,
+          earned: currentActive.length >= 3
         },
         {
           key: 'streak',
           icon: '🔥',
           label: '连吃三天',
           desc: '连吃 3 天',
-          progress: `${Math.min(streakDays, 3)}/3`,
-          earned: streakDays >= 3
+          progress: `${Math.min(currentStreakDays, 3)}/3`,
+          earned: currentStreakDays >= 3
         },
         {
           key: 'rater',
           icon: '⭐',
           label: '爱夸厨子',
           desc: '评价 1 次',
-          progress: `${Math.min(rated.length, 1)}/1`,
-          earned: rated.length >= 1
+          progress: `${Math.min(currentRatedCount, 1)}/1`,
+          earned: currentRatedCount >= 1
         },
         {
           key: 'king',
           icon: '👑',
           label: '当月干饭王',
           desc: '当月 10 单',
-          progress: `${Math.min(active.length, 10)}/10`,
-          earned: active.length >= 10
+          progress: `${Math.min(currentActive.length, 10)}/10`,
+          earned: currentActive.length >= 10
         },
         {
           key: 'favorite',
@@ -214,6 +237,7 @@ Page({
         monthText: `${monthRef.getFullYear()} 年 ${
           monthRef.getMonth() + 1
         } 月`,
+        monthLabel: offset === 1 ? '上月' : '本月',
         monthOrders: active.length,
         monthSpend: Number(spend.toFixed(2)),
         totalOrders: Number(stats.total || 0),
@@ -275,6 +299,9 @@ Page({
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
+      // 测量宽度随当前 ctx.font 变化，截断长菜名防止画出画布边框
+      const measure = (text: string) => ctx.measureText(text).width
+      const monthLabel = this.data.monthLabel || '本月'
 
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
@@ -290,11 +317,11 @@ Page({
       ctx.font = 'bold 40px "PingFang SC", sans-serif'
       ctx.fillText('我的干饭足迹', 48, 80)
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText(this.data.monthText || '', 48, 125)
+      ctx.fillText(fitTextByWidth(this.data.monthText || '', width - 96, measure), 48, 125)
 
       ctx.fillStyle = '#111111'
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText('本月干饭', 48, 215)
+      ctx.fillText(`${monthLabel}干饭`, 48, 215)
       ctx.fillStyle = '#FF6B35'
       ctx.font = 'bold 78px "PingFang SC", sans-serif'
       ctx.fillText(`${this.data.monthOrders} 单`, 48, 285)
@@ -311,18 +338,26 @@ Page({
         ctx.fillRect(48, 470, width - 96, 70)
         ctx.fillStyle = '#111111'
         ctx.font = 'bold 26px "PingFang SC", sans-serif'
-        ctx.fillText(`最常点：${this.data.favorite}`, 68, 505)
+        ctx.fillText(
+          fitTextByWidth(`最常点：${this.data.favorite}`, width - 96 - 40, measure),
+          68,
+          505
+        )
       }
 
       const top = (this.data.topDishes || []).slice(0, 3)
       ctx.fillStyle = '#5C5C5C'
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText('本月 C 位菜', 48, 590)
+      ctx.fillText(`${monthLabel} C 位菜`, 48, 590)
       ctx.fillStyle = '#111111'
       ctx.font = 'bold 26px "PingFang SC", sans-serif'
       top.forEach((dish, index) => {
         ctx.fillText(
-          `${index + 1}. ${dish.name} ×${dish.qty}`,
+          fitTextByWidth(
+            `${index + 1}. ${dish.name} ×${dish.qty}`,
+            width - 96,
+            measure
+          ),
           48,
           635 + index * 40
         )
@@ -385,14 +420,18 @@ Page({
 
   onShareAppMessage() {
     return {
-      title: `我的干饭足迹 · 本月 ${Number(this.data.monthOrders || 0)} 单`,
+      title: `我的干饭足迹 · ${this.data.monthLabel || '本月'} ${Number(
+        this.data.monthOrders || 0
+      )} 单`,
       path: '/pages/my-report/index'
     }
   },
 
   onShareTimeline() {
     return {
-      title: `我的干饭足迹 · 本月 ${Number(this.data.monthOrders || 0)} 单`,
+      title: `我的干饭足迹 · ${this.data.monthLabel || '本月'} ${Number(
+        this.data.monthOrders || 0
+      )} 单`,
       query: ''
     }
   }

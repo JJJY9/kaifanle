@@ -3,10 +3,17 @@ import { dateInputString } from '../../utils/format'
 import { backAfter } from '../../utils/nav'
 
 function splitList(text: string): string[] {
+  const seen: Record<string, boolean> = {}
   return String(text || '')
     .split(/[,，、\s]+/)
     .map(item => item.trim())
-    .filter(Boolean)
+    .filter(item => {
+      if (!item || seen[item]) {
+        return false
+      }
+      seen[item] = true
+      return true
+    })
     .slice(0, 8)
 }
 

@@ -39,20 +39,29 @@ Page({
     expiringCount: 0
   },
 
+  _loadSeq: 0,
+
   onShow() {
     this.load()
   },
 
   async load() {
+    const seq = ++this._loadSeq
     this.setData({ loading: true, loadFailed: false })
     try {
       const [me, coupons] = await Promise.all([getMe(), getCoupons()])
+      if (seq !== this._loadSeq) {
+        return
+      }
       const now = Date.now()
       const soonMs = 3 * 24 * 60 * 60 * 1000
       const view = coupons.map(coupon => {
         const mine = Boolean(coupon.owner && coupon.owner === me.openid)
+        // 已用掉的券过了有效期仍然算「已用掉」，不能改判成「已过期」
         const expired = Boolean(
-          coupon.expiresAt && Number(coupon.expiresAt) < now
+          coupon.status === 'unused' &&
+            coupon.expiresAt &&
+            Number(coupon.expiresAt) < now
         )
         const expiringSoon = Boolean(
           mine &&
@@ -121,6 +130,9 @@ Page({
         loadFailed: false
       })
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
       this.setData({ loading: false, loadFailed: true })
       wx.showToast({
         title: String((e && e.message) || '加载失败').slice(0, 40),

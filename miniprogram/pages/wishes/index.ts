@@ -6,7 +6,8 @@ import {
   getWishes,
   updateWish
 } from '../../services/api'
-import { formatDate, dateInputString } from '../../utils/format'
+import { formatDate } from '../../utils/format'
+import { normalizePlanDate } from '../../utils/wish-date'
 
 const STATUS_TEXT: Record<WishStatus, string> = {
   pending: '待安排',
@@ -15,46 +16,6 @@ const STATUS_TEXT: Record<WishStatus, string> = {
 }
 
 const REPLY_PHRASES = ['收到，安排上', '周末给你做', '再等等我']
-
-function normalizePlanDate(input: string): string {
-  const text = String(input || '').trim()
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    return text
-  }
-  const today = new Date()
-  const shift = (days: number) => {
-    const d = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate() + days
-    )
-    return dateInputString(d)
-  }
-  if (text.indexOf('今天') === 0) {
-    return shift(0)
-  }
-  if (text.indexOf('明天') === 0) {
-    return shift(1)
-  }
-  if (text.indexOf('后天') === 0) {
-    return shift(2)
-  }
-  const match = text.match(/^(\d{1,2})[月/-](\d{1,2})日?$/)
-  if (match) {
-    const month = Number(match[1])
-    const day = Number(match[2])
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      let year = today.getFullYear()
-      let value = dateInputString(new Date(year, month - 1, day))
-      if (value < dateInputString(today)) {
-        year += 1
-        value = dateInputString(new Date(year, month - 1, day))
-      }
-      return value
-    }
-  }
-  return ''
-}
 
 Page({
   data: {
@@ -66,6 +27,7 @@ Page({
     presets: ['想吃火锅', '想喝奶茶', '想吃甜品'],
     isAdmin: false,
     loading: true,
+    loadFailed: false,
     submitting: false,
     deletingId: ''
   },
@@ -141,7 +103,8 @@ Page({
           wishes: view,
           filters,
           isAdmin: me.isAdmin,
-          loading: false
+          loading: false,
+          loadFailed: false
         },
         () => this.applyFilter()
       )
@@ -149,12 +112,22 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
-      this.setData({ loading: false })
-      wx.showToast({
-        title: String((e && e.message) || '加载失败').slice(0, 40),
-        icon: 'none'
-      })
+      if (this.data.wishes.length) {
+        // 已有列表时刷新失败只轻提示，不清空已加载的愿望
+        this.setData({ loading: false })
+        wx.showToast({
+          title: '刷新失败，稍后再试',
+          icon: 'none'
+        })
+      } else {
+        this.setData({ loading: false, loadFailed: true })
+      }
     }
+  },
+
+  onRetryLoad() {
+    this.setData({ loading: true, loadFailed: false })
+    this.load()
   },
 
   applyFilter() {

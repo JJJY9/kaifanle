@@ -7,8 +7,10 @@ import type {
 } from '../../services/types'
 import { getBusiness, getDishes, getMe, getMySpecialDays, getOrders, getWeekMenus } from '../../services/api'
 import { MEALS } from '../../utils/constants'
+import { fitTextByWidth } from '../../utils/canvas-text'
 import { dateInputString, dateLabel } from '../../utils/format'
 import { getPixelRatio } from '../../utils/system'
+import { pickMealDishes } from '../../utils/week-menu'
 
 interface DishChip {
   id: string
@@ -109,12 +111,12 @@ function buildMeal(
 ): MealRow {
   const exists = Boolean(menu && menu.exists)
   const dishIds = exists && Array.isArray(menu!.dishIds) ? menu!.dishIds : []
-  const picked = dishIds
-    .map(id => dishMap[id])
-    .filter(dish => Boolean(dish) && dish.status !== 'off') as Dish[]
-  const missing = dishIds.length - picked.length
+  const { picked, missing } = pickMealDishes(dishIds, dishMap, meal)
   const eligibleCount = dishList.filter(
-    dish => dish.status !== 'off' && dish.meals.indexOf(meal) > -1
+    dish =>
+      dish.status !== 'off' &&
+      Array.isArray(dish.meals) &&
+      dish.meals.indexOf(meal) > -1
   ).length
 
   let state: MealState = 'ready'
@@ -141,7 +143,7 @@ function buildMeal(
     state = missing ? 'unavailable' : 'zero'
     stateText = missing ? '暂不可用' : '0 道菜'
     hint = missing
-      ? `${missing} 道菜已下架`
+      ? `${missing} 道菜暂不可用`
       : isAdmin
       ? '去排菜单看看'
       : '这一餐还没安排'
@@ -487,6 +489,8 @@ Page({
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
+      // 测量宽度随当前 ctx.font 变化，截断长文案防止画出画布边框
+      const measure = (text: string) => ctx.measureText(text).width
 
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
@@ -502,12 +506,11 @@ Page({
       ctx.font = 'bold 40px "PingFang SC", sans-serif'
       ctx.fillText('张饱饭堂 · 本周饭表', 48, 80)
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText(this.data.rangeText || '', 48, 125)
+      ctx.fillText(fitTextByWidth(this.data.rangeText || '', width - 96, measure), 48, 125)
 
       const mealText = (meal: MealRow) => {
         if (meal.state === 'ready' && meal.dishes.length) {
-          const names = meal.dishes.map(dish => dish.name).join('、')
-          return names.length > 18 ? names.slice(0, 18) + '…' : names
+          return meal.dishes.map(dish => dish.name).join('、')
         }
         return meal.stateText || meal.hint || '—'
       }
@@ -539,7 +542,15 @@ Page({
         if (day.closed) {
           ctx.fillStyle = '#5C5C5C'
           ctx.font = '22px "PingFang SC", sans-serif'
-          ctx.fillText(`休息 · ${day.closedNote || '今天不做饭'}`, 48, y + 72)
+          ctx.fillText(
+            fitTextByWidth(
+              `休息 · ${day.closedNote || '今天不做饭'}`,
+              width - 96,
+              measure
+            ),
+            48,
+            y + 72
+          )
           return
         }
         day.meals.forEach((meal, mealIndex) => {
@@ -548,7 +559,11 @@ Page({
           ctx.fillText(`${meal.name}：`, 48, y + 58 + mealIndex * 28)
           ctx.fillStyle = '#111111'
           ctx.font = '20px "PingFang SC", sans-serif'
-          ctx.fillText(mealText(meal), 148, y + 58 + mealIndex * 28)
+          ctx.fillText(
+            fitTextByWidth(mealText(meal), width - 148 - 48, measure),
+            148,
+            y + 58 + mealIndex * 28
+          )
         })
       })
 

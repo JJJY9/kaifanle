@@ -28,12 +28,12 @@
     <view class="stats-card card">
       <view class="stat">
         <text class="stat-num">{{monthOrders}}</text>
-        <text class="stat-label">本月干饭</text>
+        <text class="stat-label">{{monthLabel}}干饭</text>
       </view>
       <view class="divider"></view>
       <view class="stat">
         <text class="stat-num">¥{{monthSpend}}</text>
-        <text class="stat-label">本月花费</text>
+        <text class="stat-label">{{monthLabel}}花费</text>
       </view>
       <view class="divider"></view>
       <view class="stat">
@@ -43,7 +43,7 @@
     </view>
 
     <view wx:if="{{streakDays > 1}}" class="rating-line card">
-      <text>本月最长连吃 {{streakDays}} 天 🔥</text>
+      <text>{{monthLabel}}最长连吃 {{streakDays}} 天 🔥</text>
       <text>连续干饭选手</text>
     </view>
 
@@ -72,11 +72,11 @@
     </view>
 
     <view wx:if="{{ratedCount}}" class="rating-line card">
-      <text>本月评价 {{ratedCount}} 条</text>
+      <text>{{monthLabel}}评价 {{ratedCount}} 条</text>
       <text>平均 {{avgRating}} 分</text>
     </view>
 
-    <view class="section-title display">本月 C 位菜</view>
+    <view class="section-title display">{{monthLabel}} C 位菜</view>
     <view wx:if="{{!topDishes.length}}" class="empty-line">这个月还没开饭，去首页点一顿吧</view>
     <view wx:for="{{topDishes}}" wx:key="name" class="dish-row card">
       <view class="rank {{index < 3 ? 'top' : ''}}">{{index + 1}}</view>

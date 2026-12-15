@@ -31,6 +31,14 @@
 
   <view wx:if="{{loading}}" class="skeleton sk"></view>
 
+  <empty-state
+    wx:elif="{{loadFailed}}"
+    title="许愿池加载失败"
+    desc="没拿到愿望列表，点重试或下拉刷新"
+    actionText="重试"
+    bind:action="onRetryLoad"
+  />
+
   <block wx:elif="{{wishes.length}}">
     <view class="filter-row">
       <view
