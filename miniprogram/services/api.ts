@@ -408,6 +408,17 @@ export async function getAllOrders(): Promise<Order[]> {
   return demo.getAllOrders()
 }
 
+// 月报订单导出：按日期区间（YYYY-MM-DD，北京时间自然日）分页取全部订单
+export async function getOrdersInRange(
+  startDate: string,
+  endDate: string
+): Promise<Order[]> {
+  if (USE_CLOUD) {
+    return callApi<Order[]>('getOrdersInRange', { startDate, endDate })
+  }
+  return demo.getOrdersInRange(startDate, endDate)
+}
+
 export async function exportData(): Promise<BackupData> {
   if (USE_CLOUD) {
     return callApi<BackupData>('exportData')

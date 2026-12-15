@@ -1,17 +1,38 @@
 import type { KitchenReport } from '../../services/types'
 import {
   exportData,
-  getAllOrders,
   getBusiness,
   getCategories,
   getDishes,
   getKitchenReport,
+  getOrdersInRange,
   toggleDishStatus
 } from '../../services/api'
 import { ordersToCsv } from '../../utils/orders-csv'
-import { dateInputString } from '../../utils/format'
+import { categoryStatsToCsv, dishRowsToCsv } from '../../utils/report-csv'
+import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { getPixelRatio } from '../../utils/system'
+
+// 同一前缀的旧导出文件在生成新文件前清掉，避免本地用户目录越积越多
+function cleanOldExportFiles(prefix: string) {
+  try {
+    const fs: any = wx.getFileSystemManager()
+    const dir = wx.env.USER_DATA_PATH
+    const names: string[] = fs.readdirSync(dir) || []
+    names.forEach((name: string) => {
+      if (name.indexOf(prefix) === 0) {
+        try {
+          fs.unlinkSync(`${dir}/${name}`)
+        } catch (e) {
+          // 旧文件删不掉不影响本次导出
+        }
+      }
+    })
+  } catch (e) {
+    // 目录读取异常时直接跳过清理
+  }
+}
 
 interface BarView {
   date: string
@@ -55,6 +76,7 @@ Page({
   },
 
   _loadSeq: 0,
+  _dataRev: 0,
 
   onLoad() {
     this.load()
@@ -107,8 +129,12 @@ Page({
       ;(categories || []).forEach((category: any) => {
         categoryName[category.id] = category.name
       })
+      const dailyList = Array.isArray(report.daily) ? report.daily : []
+      const rawDishRows = Array.isArray(report.dishRows)
+        ? report.dishRows
+        : []
       const categoryMap: Record<string, any> = {}
-      ;(report.dishRows || []).forEach((row: any) => {
+      rawDishRows.forEach((row: any) => {
         const id = row.categoryId
         if (!id || !categoryName[id]) {
           return
@@ -167,19 +193,19 @@ Page({
         )
       const maxAmount = Math.max(
         0,
-        ...(report.daily || []).map(day => day.amount)
+        ...dailyList.map(day => Number(day.amount || 0))
       )
       const scale = Math.max(1, maxAmount)
-      const bars = (report.daily || []).map((day, index) => ({
+      const bars = dailyList.map((day, index) => ({
         date: day.date,
         label: day.label,
         amount: day.amount,
         height: day.amount
           ? Math.max(6, Math.round((day.amount / scale) * 100))
           : 3,
-        showLabel: index % 5 === 0 || index === report.daily.length - 1
+        showLabel: index % 5 === 0 || index === dailyList.length - 1
       }))
-      const daily = report.daily || []
+      const daily = dailyList
       const lastWeek = daily.slice(-7)
       const prevWeek = daily.slice(-14, -7)
       const sumAmount = (list: any[]) =>
@@ -227,10 +253,30 @@ Page({
       if (report.days === 7) {
         compare = null
       }
+      const rawCost: any =
+        report.costStats && typeof report.costStats === 'object'
+          ? report.costStats
+          : {}
+      const costNumber = (value: any) =>
+        isFinite(Number(value)) ? Number(value) : 0
+      const safeCostStats = {
+        qty: costNumber(rawCost.qty),
+        revenue: costNumber(rawCost.revenue),
+        cost: costNumber(rawCost.cost),
+        profit: costNumber(rawCost.profit),
+        margin: costNumber(rawCost.margin)
+      }
       const safeReport = Object.assign({}, report, {
+        daily: dailyList,
+        dishRows: rawDishRows,
+        topDishes: Array.isArray(report.topDishes) ? report.topDishes : [],
+        slowDishes: Array.isArray(report.slowDishes) ? report.slowDishes : [],
+        mealStats: Array.isArray(report.mealStats) ? report.mealStats : [],
+        topTags: Array.isArray(report.topTags) ? report.topTags : [],
         topRatedDishes: Array.isArray(report.topRatedDishes)
           ? report.topRatedDishes
           : [],
+        costStats: safeCostStats,
         minRatedOrders:
           Number.isInteger(Number(report.minRatedOrders)) &&
           Number(report.minRatedOrders) > 0
@@ -283,6 +329,7 @@ Page({
               : 'flat'
         }
       }
+      this._dataRev = (this._dataRev || 0) + 1
       this.setData({
         report: safeReport,
         bars,
@@ -294,6 +341,13 @@ Page({
         monthGoalPercent,
         monthGoalText,
         monthCompare,
+        // 数据已刷新：上一份区间的导出/海报提示全部作废
+        exportCount: 0,
+        exportedFile: false,
+        categoryExportCount: 0,
+        categoriesFileReady: false,
+        dishesFileReady: false,
+        categoryPosterPath: '',
         loading: false
       })
     } catch (e: any) {
@@ -474,19 +528,28 @@ Page({
     }
   },
 
+  async loadRangeOrders(): Promise<any[]> {
+    const report: any = this.data.report
+    if (!report || !report.startDate || !report.endDate) {
+      return []
+    }
+    return getOrdersInRange(report.startDate, report.endDate)
+  },
+
   async onExportFile() {
     if (this.data.exportingFile) {
       return
     }
     this.setData({ exportingFile: true })
     try {
-      const orders = this.ordersInRange(await getAllOrders())
+      const orders = await this.loadRangeOrders()
       if (!orders.length) {
         this.setData({ exportingFile: false })
         wx.showToast({ title: '当前区间还没有订单', icon: 'none' })
         return
       }
       const csv = ordersToCsv(orders)
+      cleanOldExportFiles('orders-')
       const filePath = `${wx.env.USER_DATA_PATH}/orders-${Date.now()}.csv`
       await new Promise((resolve, reject) => {
         wx.getFileSystemManager().writeFile({
@@ -529,6 +592,7 @@ Page({
     try {
       const backup = await exportData()
       const json = JSON.stringify(backup, null, 2)
+      cleanOldExportFiles('kaifanle-backup-')
       const filePath = `${wx.env.USER_DATA_PATH}/kaifanle-backup-${Date.now()}.json`
       await new Promise((resolve, reject) => {
         wx.getFileSystemManager().writeFile({
@@ -587,30 +651,11 @@ Page({
   },
 
   buildCategoryCsv(): string {
-    const rows = this.data.categoryStats || []
-    if (!rows.length) {
+    const csv = categoryStatsToCsv(this.data.categoryStats || [])
+    if (!csv) {
       wx.showToast({ title: '当前区间没有分类数据', icon: 'none' })
-      return ''
     }
-    const quote = (value: any) =>
-      `"${String(value === null || value === undefined ? '' : value).replace(
-        /"/g,
-        '""'
-      )}"`
-    const header = ['分类', '份数', '营收', '成本', '毛利', '毛利率']
-    const lines = rows.map((row: any) =>
-      [
-        row.name,
-        row.qty,
-        row.revenue,
-        row.cost === null ? '' : row.cost,
-        row.profit === null ? '' : row.profit,
-        row.margin === null ? '' : `${row.margin}%`
-      ]
-        .map(quote)
-        .join(',')
-    )
-    return '﻿' + [header.join(','), ...lines].join('\n')
+    return csv
   },
 
   onExportCategories() {
@@ -638,6 +683,7 @@ Page({
     }
     this.setData({ categoriesFileBusy: true })
     try {
+      cleanOldExportFiles('categories-')
       const filePath = `${wx.env.USER_DATA_PATH}/categories-${Date.now()}.csv`
       await new Promise((resolve, reject) => {
         wx.getFileSystemManager().writeFile({
@@ -676,11 +722,13 @@ Page({
     if (this.data.categoryPosterMaking) {
       return
     }
-    const rows = this.data.categoryStats || []
+    const rows = (this.data.categoryStats || []).slice()
     if (!rows.length) {
       wx.showToast({ title: '当前区间没有分类数据', icon: 'none' })
       return
     }
+    const days = this.data.report ? this.data.report.days : 30
+    const rev = this._dataRev
     this.setData({ categoryPosterMaking: true })
     try {
       const canvas: any = await new Promise((resolve, reject) => {
@@ -719,7 +767,7 @@ Page({
       ctx.font = 'bold 38px "PingFang SC", sans-serif'
       ctx.fillText('张饱饭堂 · 分类表现', 48, 76)
       ctx.font = '23px "PingFang SC", sans-serif'
-      ctx.fillText(`近 ${this.data.report ? this.data.report.days : 30} 天`, 48, 120)
+      ctx.fillText(`近 ${days} 天`, 48, 120)
 
       const maxRevenue = Math.max(
         1,
@@ -732,14 +780,20 @@ Page({
         ctx.fillStyle = '#111111'
         ctx.textAlign = 'left'
         ctx.font = 'bold 26px "PingFang SC", sans-serif'
-        ctx.fillText(String(row.name || ''), 48, y + 26)
+        const measure = (text: string) => ctx.measureText(text).width
+        // 名称给右侧柱条留出 300px 空间，超长分类名按测量宽度截断
+        ctx.fillText(fitTextByWidth(row.name || '', 300, measure), 48, y + 26)
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '19px "PingFang SC", sans-serif'
         const detail = [`${row.qty} 份`, `¥${row.revenue}`]
         if (row.profit !== null && row.profit !== undefined) {
           detail.push(`毛利 ¥${row.profit} · ${row.margin}%`)
         }
-        ctx.fillText(detail.join(' · '), 48, y + 52)
+        ctx.fillText(
+          fitTextByWidth(detail.join(' · '), width - 96, measure),
+          48,
+          y + 52
+        )
         const barWidth = Math.max(
           6,
           Math.round((Number(row.revenue || 0) / maxRevenue) * 180)
@@ -767,6 +821,12 @@ Page({
           fail: reject
         } as any)
       })
+      if (rev !== this._dataRev) {
+        // 生成期间切了区间或刷新了数据，旧图片作废，避免把上一区间当成本区间分享
+        this.setData({ categoryPosterMaking: false })
+        wx.showToast({ title: '数据已更新，请重新生成', icon: 'none' })
+        return
+      }
       this.setData({
         categoryPosterMaking: false,
         categoryPosterPath: path
@@ -820,32 +880,11 @@ Page({
 
   buildDishCsv(): string {
     const rows = (this.data.report && this.data.report.dishRows) || []
-    if (!rows.length) {
+    const csv = dishRowsToCsv(rows)
+    if (!csv) {
       wx.showToast({ title: '还没有菜品数据', icon: 'none' })
-      return ''
     }
-    const statusText = (status: string) =>
-      status === 'off' ? '已下架' : status === 'soldout' ? '售罄' : '供应中'
-    const quote = (value: any) =>
-      `"${String(value === null || value === undefined ? '' : value).replace(
-        /"/g,
-        '""'
-      )}"`
-    const header = ['菜品', '状态', '销量', '营收', '成本', '毛利', '毛利率']
-    const lines = rows.map(row =>
-      [
-        row.name,
-        statusText(row.status),
-        row.qty,
-        row.revenue,
-        row.cost === null ? '' : row.cost,
-        row.profit === null ? '' : row.profit,
-        row.margin === null ? '' : `${row.margin}%`
-      ]
-        .map(quote)
-        .join(',')
-    )
-    return '﻿' + [header.join(','), ...lines].join('\n')
+    return csv
   },
 
   async onExportDishesFile() {
@@ -858,6 +897,7 @@ Page({
     }
     this.setData({ dishesFileBusy: true })
     try {
+      cleanOldExportFiles('dishes-')
       const filePath = `${wx.env.USER_DATA_PATH}/dishes-${Date.now()}.csv`
       await new Promise((resolve, reject) => {
         wx.getFileSystemManager().writeFile({
@@ -892,26 +932,13 @@ Page({
     }
   },
 
-  ordersInRange(orders: any[]): any[] {
-    const report = this.data.report
-    if (!report) {
-      return orders
-    }
-    return orders.filter(order => {
-      const key = dateInputString(
-        new Date(Number(order.createdAt) || Date.now())
-      )
-      return key >= report.startDate && key <= report.endDate
-    })
-  },
-
   async onExport() {
     if (this.data.exporting) {
       return
     }
     this.setData({ exporting: true })
     try {
-      const orders = this.ordersInRange(await getAllOrders())
+      const orders = await this.loadRangeOrders()
       if (!orders.length) {
         this.setData({ exporting: false })
         wx.showToast({ title: '当前区间还没有订单', icon: 'none' })

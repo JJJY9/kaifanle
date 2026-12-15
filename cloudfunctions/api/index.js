@@ -111,6 +111,8 @@ async function route(action, payload, openid) {
       return getMyStats(openid)
     case 'getAllOrders':
       return getAllOrders(openid)
+    case 'getOrdersInRange':
+      return getOrdersInRange(payload, openid)
     case 'exportData':
       return exportData(openid)
     case 'getActiveOrders':
@@ -2727,6 +2729,78 @@ async function getAllOrders(openid) {
     .limit(100)
     .get()
   return res.data.map(withId)
+}
+
+// 月报导出：按北京时间自然日区间分页取全部订单（含已取消，CSV 带状态列方便对账）
+async function getOrdersInRange(payload, openid) {
+  await requireAdmin(openid)
+  const startDate = String((payload && payload.startDate) || '')
+  const endDate = String((payload && payload.endDate) || '')
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/
+  if (!dateRe.test(startDate) || !dateRe.test(endDate)) {
+    throw new Error('日期范围不正确')
+  }
+  const startTs = Date.parse(startDate + 'T00:00:00+08:00')
+  const endDayTs = Date.parse(endDate + 'T00:00:00+08:00')
+  if (
+    !isFinite(startTs) ||
+    !isFinite(endDayTs) ||
+    chinaDateString(startTs) !== startDate ||
+    chinaDateString(endDayTs) !== endDate ||
+    endDayTs < startTs
+  ) {
+    throw new Error('日期范围不正确')
+  }
+  if (endDayTs - startTs > 366 * 24 * 60 * 60 * 1000) {
+    throw new Error('日期范围最多一年')
+  }
+  const endTs = endDayTs + 24 * 60 * 60 * 1000
+  const MAX_ORDERS = 2000
+  const PAGE = 100
+  const result = []
+  const seen = {}
+  let cursor = endTs
+  let inclusive = false
+  while (result.length < MAX_ORDERS) {
+    const res = await db
+      .collection('orders')
+      .where({ createdAt: inclusive ? _.lte(cursor) : _.lt(cursor) })
+      .orderBy('createdAt', 'desc')
+      .limit(PAGE)
+      .get()
+    const page = res.data || []
+    if (!page.length) {
+      break
+    }
+    let added = 0
+    let reachedStart = false
+    for (const order of page) {
+      const ts = Number(order.createdAt || 0)
+      if (ts < startTs) {
+        reachedStart = true
+      }
+      const key = order._id || order.id
+      if (!key || seen[key]) {
+        continue
+      }
+      seen[key] = true
+      added++
+      if (ts >= startTs && ts < endTs) {
+        result.push(withId(order))
+      }
+    }
+    if (reachedStart || page.length < PAGE) {
+      break
+    }
+    const lastTs = Number(page[page.length - 1].createdAt || 0)
+    // 同一毫秒订单超过单页上限时无法继续前进，避免死循环
+    if (added === 0 || (inclusive && lastTs >= cursor)) {
+      break
+    }
+    cursor = lastTs
+    inclusive = true
+  }
+  return result.slice(0, MAX_ORDERS)
 }
 
 // 管理员数据备份：配置 + 菜品/分类/菜单/券/许愿 + 最近订单。

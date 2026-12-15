@@ -3234,6 +3234,87 @@ async function run() {
     res.data.revenue
   )
 
+  // 月报订单导出：按北京时间自然日区间分页取全部订单，不被最近 100 单上限截断
+  res = await call(
+    'getOrdersInRange',
+    { startDate: chinaDate(0), endDate: chinaDate(0) },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  res = await call(
+    'getOrdersInRange',
+    { startDate: '2026-02-31', endDate: '2026-03-01' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  res = await call(
+    'getOrdersInRange',
+    { startDate: chinaDate(-1), endDate: chinaDate(-2) },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  res = await call(
+    'getOrdersInRange',
+    { startDate: chinaDate(-2), endDate: chinaDate(-1) },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data, [])
+  const rangeDayMs = 24 * 60 * 60 * 1000
+  const chinaTodayStart =
+    Math.floor((Date.now() + 8 * 60 * 60 * 1000) / rangeDayMs) * rangeDayMs -
+    8 * 60 * 60 * 1000
+  const rangeStartTs = chinaTodayStart - 2 * rangeDayMs
+  const rangeIds = []
+  for (let i = 0; i < 130; i++) {
+    const id = 'range-order-' + i
+    rangeIds.push(id)
+    ensure('orders').set(id, {
+      _id: id,
+      _openid: 'girl-openid',
+      no: id,
+      amount: 1,
+      status: i % 10 === 0 ? 'cancelled' : 'completed',
+      createdAt: rangeStartTs + i * 1000,
+      meal: 'lunch',
+      items: [{ dishId: 'd01', name: '区间测试菜', price: 1, qty: 1 }]
+    })
+  }
+  ensure('orders').set('range-outside-before', {
+    _id: 'range-outside-before',
+    amount: 5,
+    status: 'completed',
+    createdAt: rangeStartTs - 1000,
+    meal: 'lunch',
+    items: []
+  })
+  ensure('orders').set('range-outside-after', {
+    _id: 'range-outside-after',
+    amount: 5,
+    status: 'completed',
+    createdAt: chinaTodayStart + 1000,
+    meal: 'lunch',
+    items: []
+  })
+  res = await call(
+    'getOrdersInRange',
+    { startDate: chinaDate(-2), endDate: chinaDate(-1) },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.length, 130)
+  assert.ok(res.data.every(order => rangeIds.indexOf(order.id) > -1))
+  assert.strictEqual(res.data[0].id, 'range-order-129')
+  assert.strictEqual(res.data[res.data.length - 1].id, 'range-order-0')
+  for (let i = 1; i < res.data.length; i++) {
+    assert.ok(
+      Number(res.data[i - 1].createdAt) >= Number(res.data[i].createdAt)
+    )
+  }
+  rangeIds.forEach(id => ensure('orders').delete(id))
+  ensure('orders').delete('range-outside-before')
+  ensure('orders').delete('range-outside-after')
+
   // 单品近 30 天销量
   res = await call('getDishSales', { name: topName }, 'girl-openid')
   assert.strictEqual(res.ok, false)

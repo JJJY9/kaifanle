@@ -1213,6 +1213,31 @@ export async function getAllOrders(): Promise<Order[]> {
   return getOrders()
 }
 
+export async function getOrdersInRange(
+  startDate: string,
+  endDate: string
+): Promise<Order[]> {
+  await delay(60)
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/
+  if (!dateRe.test(String(startDate)) || !dateRe.test(String(endDate))) {
+    throw new Error('日期范围不正确')
+  }
+  if (startDate > endDate) {
+    throw new Error('日期范围不正确')
+  }
+  return loadOrders()
+    .filter(order => {
+      const ts = Number(order.createdAt)
+      if (!isFinite(ts) || ts <= 0) {
+        return false
+      }
+      const key = dateInputString(new Date(ts))
+      return key >= startDate && key <= endDate
+    })
+    .sort((a, b) => Number(b.createdAt) - Number(a.createdAt))
+    .map(order => ({ ...order }))
+}
+
 export async function getActiveOrders(): Promise<Order[]> {
   await delay(60)
   return loadOrders()
