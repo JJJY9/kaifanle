@@ -14,6 +14,8 @@ const imgSecCheckTypes = []
 let currentOpenid = 'admin-openid'
 let transactionsEnabled = true
 let beforeQueryUpdate = null
+let beforeQueryGet = null
+let beforeDocGet = null
 let beforeAdd = null
 let afterAdd = null
 
@@ -113,6 +115,11 @@ function makeQuery(name, cond, order, limit) {
       return makeQuery(name, cond, order, n)
     },
     async get() {
+      if (typeof beforeQueryGet === 'function') {
+        const hook = beforeQueryGet
+        beforeQueryGet = null
+        hook(name, cond)
+      }
       let docs = Array.from(ensure(name).values())
         .filter(doc => matches(doc, cond))
         .map(clone)
@@ -161,6 +168,11 @@ function makeCollection(name) {
     doc(id) {
       return {
         async get() {
+          if (typeof beforeDocGet === 'function') {
+            const hook = beforeDocGet
+            beforeDocGet = null
+            hook(name, id)
+          }
           const doc = ensure(name).get(id)
           if (!doc) {
             const err = new Error('document does not exist')
@@ -1780,6 +1792,22 @@ async function run() {
   assert.strictEqual(res.data.exists, true)
   assert.deepStrictEqual(res.data.dishIds, ['d02'])
 
+  // 保存菜单保留传入的菜品顺序（周饭表按 dishIds 顺序展示）
+  res = await call(
+    'saveMenu',
+    { date: todayKey, meal: 'lunch', dishIds: ['d02', 'd01'], open: true },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data.dishIds, ['d02', 'd01'])
+  res = await call(
+    'getMenuForDate',
+    { date: todayKey, meal: 'lunch' },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data.dishIds, ['d02', 'd01'])
+
   res = await call(
     'createOrder',
     {
@@ -1971,6 +1999,13 @@ async function run() {
   res.data.data.dishes.forEach(dish => {
     assert.ok(!('_openid' in dish))
   })
+  // 读取失败（非集合不存在）时备份直接报错，不能把空集合悄悄当成完整备份
+  beforeQueryGet = () => {
+    throw new Error('database request limit exceeded')
+  }
+  res = await call('exportData', {}, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('database request limit exceeded') > -1)
 
   // 周饭表：公开读取今天起 7 天 × 3 餐，缺失的补占位
   res = await call('getWeekMenus', {}, 'girl-openid')
@@ -2982,6 +3017,33 @@ async function run() {
   res = await call('getKitchenReport', {}, 'admin-openid')
   assert.strictEqual(res.data.previousMonth.revenue, 77)
   assert.strictEqual(res.data.previousMonth.orders, 1)
+  // 本月订单再多也不能把上月同期挤出 limit(1000) 的结果集
+  const floodOrderIds = []
+  for (let i = 0; i < 1000; i++) {
+    const id = 'flood-order-' + i
+    floodOrderIds.push(id)
+    ensure('orders').set(id, {
+      _id: id,
+      amount: 1,
+      status: 'cancelled',
+      createdAt: Date.now() - i,
+      meal: 'lunch',
+      items: []
+    })
+  }
+  ensure('orders').set('prev-month-smoke-late', {
+    _id: 'prev-month-smoke-late',
+    amount: 66,
+    status: 'completed',
+    createdAt: previousMonthTs,
+    meal: 'dinner',
+    items: [{ dishId: 'd01', name: '上月测试菜', price: 66, qty: 1 }]
+  })
+  res = await call('getKitchenReport', {}, 'admin-openid')
+  assert.strictEqual(res.data.previousMonth.revenue, 143)
+  assert.strictEqual(res.data.previousMonth.orders, 2)
+  floodOrderIds.forEach(id => ensure('orders').delete(id))
+  ensure('orders').delete('prev-month-smoke-late')
   ensure('orders').delete('prev-month-smoke')
   await call('cancelOrder', { id: costOrder.data.id }, 'girl-openid')
   await call(
@@ -3145,6 +3207,7 @@ async function run() {
   res = await call('claimCoupon', { id: couponId }, 'girl-openid')
   assert.strictEqual(res.ok, true)
   assert.strictEqual(res.data.owner, 'girl-openid')
+  assert.ok(Number(res.data.claimedAt) > 0)
 
   // 已被领走的券别人不能再领
   res = await call('claimCoupon', { id: couponId }, 'stranger-openid')
@@ -3238,6 +3301,25 @@ async function run() {
   for (const id of hoardedIds) {
     await call('deleteCoupon', { id }, 'admin-openid')
   }
+
+  // 删除不存在的券报「券不存在」；其它读取错误不能被吞成「券不存在」
+  res = await call('deleteCoupon', { id: 'no-such-coupon' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('券不存在') > -1)
+  res = await call(
+    'createCoupon',
+    { title: '删券容错测试', note: '' },
+    'admin-openid'
+  )
+  const deleteFaultId = res.data.id
+  beforeDocGet = () => {
+    throw new Error('network timeout')
+  }
+  res = await call('deleteCoupon', { id: deleteFaultId }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.strictEqual(res.error, 'network timeout')
+  res = await call('deleteCoupon', { id: deleteFaultId }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
 
   // 库存变动日志：下单扣减、取消回补、手动调整
   const stockDish = await call(

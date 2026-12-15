@@ -1550,14 +1550,17 @@ async function getKitchenReport(payload, openid) {
     8 * 60 * 60 * 1000
   let previousMonth = null
   try {
+    // 只看上一月区间内的订单：带上截止上界并按时间倒序取，避免本月订单
+    // 占满 limit(1000) 把上月同期记录挤出结果集
     const previousRes = await db
       .collection('orders')
-      .where({ createdAt: _.gte(previousMonthStart) })
+      .where({ createdAt: _.lt(previousMonthEnd) })
+      .orderBy('createdAt', 'desc')
       .limit(1000)
       .get()
     const previousActive = (previousRes.data || []).filter(
       order =>
-        Number(order.createdAt) < previousMonthEnd &&
+        Number(order.createdAt) >= previousMonthStart &&
         order.status !== 'cancelled'
     )
     previousMonth = {
@@ -2023,10 +2026,11 @@ async function claimCoupon(payload, openid) {
       throw new Error('手里的券还没用完，先用掉再领')
     }
     // 条件更新保证同一张券只会被一个人领走（且只能领未使用的券）
+    const claimedAt = Date.now()
     const upd = await db
       .collection('coupons')
       .where({ _id: payload.id, owner: '', status: 'unused' })
-      .update({ data: { owner: openid, claimedAt: Date.now() } })
+      .update({ data: { owner: openid, claimedAt } })
     if (!upd.stats.updated) {
       const fresh = await db.collection('coupons').doc(payload.id).get()
       if (fresh.data.owner !== openid) {
@@ -2035,6 +2039,7 @@ async function claimCoupon(payload, openid) {
       return withId(fresh.data)
     }
     coupon.owner = openid
+    coupon.claimedAt = claimedAt
   }
   return withId(coupon)
 }
@@ -2107,7 +2112,10 @@ async function deleteCoupon(payload, openid) {
   try {
     await db.collection('coupons').doc(payload.id).get()
   } catch (e) {
-    throw new Error('券不存在')
+    if (isMissingDocError(e)) {
+      throw new Error('券不存在')
+    }
+    throw e
   }
   await db.collection('coupons').doc(payload.id).remove()
   return { id: payload.id }
@@ -2274,11 +2282,17 @@ async function saveMenu(payload, openid) {
   })
   let validIds = []
   if (ids.length) {
+    const limited = ids.slice(0, 50)
     const dishRes = await db
       .collection('dishes')
-      .where({ _id: _.in(ids.slice(0, 50)) })
+      .where({ _id: _.in(limited) })
       .get()
-    validIds = dishRes.data.map(dish => dish._id)
+    const existing = {}
+    dishRes.data.forEach(dish => {
+      existing[dish._id] = true
+    })
+    // 按客户端传入的顺序保留存在的菜品，不让数据库返回顺序打乱菜单顺序
+    validIds = limited.filter(id => existing[id])
   }
   const data = {
     date,
@@ -2716,8 +2730,11 @@ async function exportData(openid) {
       const res = await query.limit(limit).get()
       return (res.data || []).map(withId)
     } catch (e) {
-      // 某个集合还没建或读取失败时，备份里留空数组
-      return []
+      // 集合还没建时备份里留空数组；额度/网络等错误要抛出，避免残缺备份被当成完整备份
+      if (isMissingDocError(e)) {
+        return []
+      }
+      throw e
     }
   }
   const [categories, dishes, menus, coupons, wishes, orders] =
@@ -2730,15 +2747,11 @@ async function exportData(openid) {
       safeList('orders', 200, 'createdAt')
     ])
   let config = null
-  try {
-    const raw = await getConfig()
-    if (raw) {
-      config = Object.assign({}, raw)
-      delete config._id
-      delete config._openid
-    }
-  } catch (e) {
-    config = null
+  const raw = await getConfig()
+  if (raw) {
+    config = Object.assign({}, raw)
+    delete config._id
+    delete config._openid
   }
   return {
     exportedAt: Date.now(),
