@@ -1,5 +1,15 @@
 import { favorites } from '../../store/favorites'
-import { roundMoney } from '../../utils/format'
+import { MAX_LINE_QTY, clampLineQty } from '../../utils/order-rules'
+import {
+  SKU_NOTE_MAX_LENGTH,
+  SkuAddon,
+  buildSkuSpecs,
+  computeSkuPrice,
+  normalizeSkuAddons,
+  normalizeSkuBasePrice,
+  normalizeSkuNote,
+  normalizeSpicyLevels
+} from '../../utils/sku'
 import { getWindowInfoSafe } from '../../utils/system'
 
 Component({
@@ -11,10 +21,12 @@ Component({
   data: {
     spicyIndex: 0,
     spicyLevels: [] as string[],
-    addons: [] as any[],
+    addons: [] as SkuAddon[],
     addonChecked: {} as Record<string, boolean>,
     note: '',
+    noteMaxLength: SKU_NOTE_MAX_LENGTH,
     qty: 1,
+    basePrice: 0,
     unitPrice: 0,
     totalPrice: 0,
     recipeLines: [] as string[],
@@ -65,11 +77,11 @@ Component({
     },
 
     reset(dish: any) {
-      // 自定义组件属性里的空数组可能被序列化成对象，这里统一兜底
-      const spicyLevels = Array.isArray(dish.spicyLevels)
-        ? dish.spicyLevels
-        : []
-      const addons = Array.isArray(dish.addons) ? dish.addons : []
+      // 自定义组件属性里的空数组可能被序列化成对象，这里统一兜底；
+      // 价格/加料在进入弹层时按服务端口径数值化，避免字符串拼接或 NaN 显示
+      const spicyLevels = normalizeSpicyLevels(dish.spicyLevels)
+      const addons = normalizeSkuAddons(dish.addons)
+      const basePrice = normalizeSkuBasePrice(dish.price)
       const recipeLines = String(dish.recipe || '')
         .split('\n')
         .map((line: string) => line.trim())
@@ -81,8 +93,9 @@ Component({
         addonChecked: {},
         note: '',
         qty: 1,
-        unitPrice: dish.price,
-        totalPrice: dish.price,
+        basePrice,
+        unitPrice: basePrice,
+        totalPrice: basePrice,
         recipeLines,
         recipeOpen: false,
         favorite: favorites.has(dish.id),
@@ -100,22 +113,31 @@ Component({
     },
 
     recompute() {
-      const dish = this.data.dish
-      if (!dish) {
+      if (!this.data.dish) {
         return
       }
-      const addonSum = this.data.addons
-        .filter((addon: any) => this.data.addonChecked[addon.id])
-        .reduce((sum: number, addon: any) => sum + addon.price, 0)
-      const unit = roundMoney(dish.price + addonSum)
+      const priced = computeSkuPrice(
+        this.data.basePrice,
+        this.data.addons,
+        this.data.addonChecked,
+        this.data.qty
+      )
       this.setData({
-        unitPrice: unit,
-        totalPrice: roundMoney(unit * this.data.qty)
+        unitPrice: priced.unitPrice,
+        totalPrice: priced.totalPrice
       })
     },
 
     onSpicy(e: any) {
-      this.setData({ spicyIndex: Number(e.currentTarget.dataset.index) })
+      const index = Number(e.currentTarget.dataset.index)
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= this.data.spicyLevels.length
+      ) {
+        return
+      }
+      this.setData({ spicyIndex: index })
     },
 
     onToggleAddon(e: any) {
@@ -182,7 +204,7 @@ Component({
     },
 
     onPlus() {
-      if (this.data.qty >= 20) {
+      if (this.data.qty >= MAX_LINE_QTY) {
         return
       }
       this.setData({ qty: this.data.qty + 1 }, () => this.recompute())
@@ -199,24 +221,28 @@ Component({
       if (!dish) {
         return
       }
-      const specs: string[] = []
-      if (this.data.spicyLevels.length) {
-        specs.push(this.data.spicyLevels[this.data.spicyIndex])
-      }
-      this.data.addons.forEach((addon: any) => {
-        if (this.data.addonChecked[addon.id]) {
-          specs.push(addon.name)
-        }
-      })
+      const qty = clampLineQty(this.data.qty)
+      const priced = computeSkuPrice(
+        this.data.basePrice,
+        this.data.addons,
+        this.data.addonChecked,
+        qty
+      )
+      const specs = buildSkuSpecs(
+        this.data.spicyLevels,
+        this.data.spicyIndex,
+        this.data.addons,
+        this.data.addonChecked
+      )
       this.triggerEvent('add', {
         line: {
           key: '',
           dishId: dish.id,
           name: dish.name,
-          price: this.data.unitPrice,
-          qty: this.data.qty,
+          price: priced.unitPrice,
+          qty,
           specs,
-          note: this.data.note.trim(),
+          note: normalizeSkuNote(this.data.note),
           color: dish.color
         }
       })

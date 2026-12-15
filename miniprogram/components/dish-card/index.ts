@@ -38,7 +38,16 @@ Component({
     },
 
     onAdd() {
-      this.triggerEvent('add', { dish: this.data.dish })
+      const dish = this.data.dish
+      if (
+        !dish ||
+        dish.status === 'off' ||
+        dish.status === 'soldout' ||
+        dish.stock === 0
+      ) {
+        return
+      }
+      this.triggerEvent('add', { dish })
     },
 
     onFavorite() {

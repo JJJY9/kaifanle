@@ -2,9 +2,16 @@
 export function backAfter(delay = 500): void {
   const page = getCurrentPages().slice(-1)[0]
   setTimeout(() => {
-    const top = getCurrentPages().slice(-1)[0]
-    if (top && top === page) {
-      wx.navigateBack({ delta: 1 })
+    const pages = getCurrentPages()
+    const top = pages.slice(-1)[0]
+    if (!top || top !== page) {
+      return
     }
+    if (pages.length <= 1) {
+      // 直接打开该页（如分享/编译直达）时没有上一页，退回首页而不是静默失败
+      wx.switchTab({ url: '/pages/home/index' })
+      return
+    }
+    wx.navigateBack({ delta: 1 })
   }, delay)
 }

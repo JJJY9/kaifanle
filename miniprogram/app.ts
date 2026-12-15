@@ -76,7 +76,8 @@ App({
 
   _logError(err: any) {
     try {
-      const logs = wx.getStorageSync('kfl_error_log') || []
+      const stored = wx.getStorageSync('kfl_error_log')
+      const logs: any[] = Array.isArray(stored) ? stored : []
       logs.unshift({
         time: Date.now(),
         msg: String((err && (err.message || err.errMsg)) || err).slice(0, 300)

@@ -76,6 +76,7 @@
         class="note"
         placeholder="比如：少放葱花"
         value="{{note}}"
+        maxlength="{{noteMaxLength}}"
         adjust-position="{{false}}"
         bindinput="onNote"
         bindfocus="onNoteFocus"

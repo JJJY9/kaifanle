@@ -36,7 +36,7 @@
         <text class="price">{{dish.price}}</text>
       </view>
       <view
-        wx:if="{{showAdd && dish.status !== 'soldout' && dish.stock !== 0}}"
+        wx:if="{{showAdd && dish.status !== 'off' && dish.status !== 'soldout' && dish.stock !== 0}}"
         class="add"
         catchtap="onAdd"
       >+</view>

@@ -27,6 +27,20 @@ function lineKey(line: CartLine): string {
   return cartLineKey(line)
 }
 
+// 只统计今天及以后的分组：过期分组在购物车页只能清掉，不应继续挂在 tabBar 角标上
+export function countActiveCartLines(lines: CartLine[], today: string): number {
+  if (!Array.isArray(lines)) {
+    return 0
+  }
+  return lines.reduce((sum, line) => {
+    if (!line || (line.date && String(line.date) < today)) {
+      return sum
+    }
+    const qty = Math.floor(Number(line.qty))
+    return sum + (Number.isFinite(qty) && qty > 0 ? qty : 0)
+  }, 0)
+}
+
 export class CartStore {
   private lines: CartLine[] = []
   private listeners: Listener[] = []

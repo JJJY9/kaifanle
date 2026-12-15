@@ -1,4 +1,5 @@
-import { cart } from '../store/cart'
+import { countActiveCartLines, cart } from '../store/cart'
+import { dateInputString } from '../utils/format'
 
 Component({
   data: {
@@ -19,8 +20,10 @@ Component({
   lifetimes: {
     attached() {
       this._unsub = cart.subscribe(lines => {
-        const count = lines.reduce((sum, line) => sum + line.qty, 0)
-        this.setData({ cartCount: count })
+        const count = countActiveCartLines(lines, dateInputString())
+        if (count !== this.data.cartCount) {
+          this.setData({ cartCount: count })
+        }
       })
     },
     detached() {
@@ -35,10 +38,10 @@ Component({
     onSwitch(e: any) {
       const index = Number(e.currentTarget.dataset.index)
       const path = e.currentTarget.dataset.path
-      if (index === this.data.selected) {
+      if (!path || index === this.data.selected) {
         return
       }
-      wx.switchTab({ url: path })
+      wx.switchTab({ url: String(path) })
     }
   }
 })
