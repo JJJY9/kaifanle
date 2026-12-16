@@ -77,6 +77,47 @@ function nextTemplateId(
   return id
 }
 
+const VALID_MEALS: MealId[] = ['breakfast', 'lunch', 'dinner']
+
+// 菜单模板可能来自被写坏的本地存储或旧云端数据（非数组、null 条目、
+// dishIds 非数组、时间非数值），读取时统一清洗，避免排序/套用直接抛错
+export function sanitizeTemplateList(raw: any): MenuTemplate[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const result: MenuTemplate[] = []
+  raw.forEach((item: any, index: number) => {
+    if (!item || typeof item !== 'object') {
+      return
+    }
+    const name = String(item.name === undefined || item.name === null ? '' : item.name)
+      .trim()
+      .slice(0, 12)
+    const meal: MealId =
+      VALID_MEALS.indexOf(item.meal) > -1 ? item.meal : 'lunch'
+    const dishIds: string[] = []
+    if (Array.isArray(item.dishIds)) {
+      item.dishIds.forEach((id: any) => {
+        if (typeof id === 'string' && id && dishIds.indexOf(id) === -1) {
+          dishIds.push(id)
+        }
+      })
+    }
+    if (!name || !dishIds.length) {
+      return
+    }
+    const updatedAt = Number(item.updatedAt)
+    result.push({
+      id: String(item.id || `tpl-${index}`).slice(0, 40),
+      name,
+      meal,
+      dishIds: dishIds.slice(0, 50),
+      updatedAt: isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0
+    })
+  })
+  return result
+}
+
 // 存菜单模板：同餐次同名覆盖，否则新增；每餐最多保留 max 个（最新优先），
 // 其他餐次的模板原样保留
 export function nextTemplateList(
@@ -90,7 +131,7 @@ export function nextTemplateList(
   }
 ): MenuTemplate[] {
   const max = input.max || MAX_TEMPLATES_PER_MEAL
-  const source = Array.isArray(list) ? list : []
+  const source = sanitizeTemplateList(list)
   const same = source.find(
     template =>
       template.meal === input.meal && template.name === input.name

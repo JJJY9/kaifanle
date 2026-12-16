@@ -4,7 +4,8 @@ import {
   mergeClosedDates,
   nextTemplateList,
   normalizeCategoryName,
-  parseBusinessNumber
+  parseBusinessNumber,
+  sanitizeTemplateList
 } from '../miniprogram/utils/admin-config'
 import type { MenuTemplate } from '../miniprogram/services/types'
 
@@ -146,4 +147,42 @@ test('normalizeCategoryName：去空白、1~8 字与服务端口径一致', () =
   assert.equal(normalizeCategoryName(null).ok, false)
   assert.equal(normalizeCategoryName('一二三四五六七八').ok, true)
   assert.equal(normalizeCategoryName('一二三四五六七八九').ok, false)
+})
+
+test('sanitizeTemplateList：畸形模板数据清洗后不抛错', () => {
+  assert.deepEqual(sanitizeTemplateList(null), [])
+  assert.deepEqual(sanitizeTemplateList('oops'), [])
+  assert.deepEqual(sanitizeTemplateList({ name: 'x' }), [])
+  const cleaned = sanitizeTemplateList([
+    null,
+    'bad',
+    {
+      id: 't1',
+      name: '  一二三四五六七八九十一二三四  ',
+      meal: 'dinner',
+      dishIds: ['d01', 'd01', 5, '', 'd02'],
+      updatedAt: 123
+    },
+    { id: 't2', name: '无菜', meal: 'lunch', dishIds: 'bad', updatedAt: 1 },
+    { id: 't3', name: '   ', meal: 'lunch', dishIds: ['d01'], updatedAt: 1 },
+    { name: '默认值', meal: 'supper', dishIds: ['d03'], updatedAt: 'abc' }
+  ])
+  assert.equal(cleaned.length, 2)
+  assert.equal(cleaned[0].id, 't1')
+  assert.equal(cleaned[0].name, '一二三四五六七八九十一二')
+  assert.equal(cleaned[0].meal, 'dinner')
+  assert.deepEqual(cleaned[0].dishIds, ['d01', 'd02'])
+  assert.equal(cleaned[0].updatedAt, 123)
+  // 非法餐次回落午餐，非法时间归 0，缺 id 生成兜底 id
+  assert.equal(cleaned[1].meal, 'lunch')
+  assert.equal(cleaned[1].updatedAt, 0)
+  assert.ok(cleaned[1].id.length > 0)
+  // 套用前列表被清洗：nextTemplateList 拿到畸形源数据不会抛错
+  const next = nextTemplateList([null as any, cleaned[0]], {
+    name: '新模板',
+    meal: 'lunch',
+    dishIds: ['d04'],
+    now: 500
+  })
+  assert.equal(next.length, 2)
 })

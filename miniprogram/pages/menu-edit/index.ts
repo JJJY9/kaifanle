@@ -15,7 +15,8 @@ import {
 } from '../../utils/format'
 import {
   MAX_TEMPLATES_PER_MEAL,
-  nextTemplateList
+  nextTemplateList,
+  sanitizeTemplateList
 } from '../../utils/admin-config'
 import { backAfter } from '../../utils/nav'
 
@@ -33,7 +34,7 @@ function readTemplates(): MenuTemplate[] {
   try {
     const raw = wx.getStorageSync(TEMPLATE_KEY)
     const list = raw ? JSON.parse(raw) : []
-    return Array.isArray(list) ? list : []
+    return sanitizeTemplateList(list)
   } catch (e) {
     return []
   }
@@ -118,8 +119,30 @@ Page({
     this.syncTemplates()
   },
 
+  // 停留跨零点后日期列表要重建：昨天那一项不再可选，标签（今天/明天）也要跟着变
+  onShow() {
+    this.syncDates()
+  },
+
+  syncDates() {
+    const today = dateInputString(new Date())
+    const first = this.data.dates.length ? this.data.dates[0].value : ''
+    if (first === today) {
+      return
+    }
+    const dates = buildDates()
+    const values = dates.map(item => item.value)
+    if (values.indexOf(this.data.selectedDate) === -1) {
+      this.setData({ dates, selectedDate: today })
+      this.load()
+    } else {
+      this.setData({ dates })
+    }
+  },
+
   // 每次本地改模板（含清空）自增，用来识别同步/推送期间是否有更新的本地改动
   _tplRev: 0,
+  _tplPushing: false,
 
   async syncTemplates() {
     const rev = this._tplRev
@@ -127,13 +150,10 @@ Page({
       const local = readTemplates()
       // 本地刚改过（包括清空）时以本地为准，避免被旧云端数据冲掉
       if (templatesDirty()) {
-        await saveMenuTemplates(local)
-        if (this._tplRev === rev) {
-          clearTemplatesDirty()
-        }
+        this.pushTemplates()
         return
       }
-      const server = await getMenuTemplates()
+      const server = sanitizeTemplateList(await getMenuTemplates())
       // 拉取期间本地又改过模板，旧的云端结果不能覆盖新改动
       if (this._tplRev !== rev || templatesDirty()) {
         return
@@ -142,10 +162,7 @@ Page({
         writeTemplates(server)
         this.refreshTemplates()
       } else if (local.length) {
-        await saveMenuTemplates(local)
-        if (this._tplRev === rev) {
-          clearTemplatesDirty()
-        }
+        this.pushTemplates()
       }
     } catch (e) {
       // 云端模板不可用时继续用本地模板
@@ -154,18 +171,29 @@ Page({
 
   pushTemplates() {
     this._tplRev++
-    const rev = this._tplRev
     markTemplatesDirty()
-    saveMenuTemplates(readTemplates())
-      .then(() => {
-        // 推送期间又有新改动时，保留脏标记交给下一次推送/同步
-        if (this._tplRev === rev) {
-          clearTemplatesDirty()
+    // 上一次推送还在路上时不能再并发推一次：两次请求到达服务端顺序不保证，
+    // 旧列表后到会把新模板覆盖掉。等当前推送完成后再用最新列表补推
+    if (this._tplPushing) {
+      return
+    }
+    this._tplPushing = true
+    const run = async () => {
+      try {
+        while (true) {
+          const rev = this._tplRev
+          await saveMenuTemplates(readTemplates())
+          if (this._tplRev === rev) {
+            clearTemplatesDirty()
+            break
+          }
         }
-      })
-      .catch(() => {
-        // 离线时保留本地模板，下次保存再同步
-      })
+      } catch (e) {
+        // 离线时保留脏标记和本地模板，下次保存/进入再同步
+      }
+      this._tplPushing = false
+    }
+    run()
   },
 
   _loadSeq: 0,
@@ -248,11 +276,26 @@ Page({
   },
 
   onRetryLoad() {
+    if (this.data.saving) {
+      return
+    }
     this.load()
   },
 
   onSelectDate(e: any) {
-    const value = e.currentTarget.dataset.value
+    if (this.data.saving) {
+      return
+    }
+    const value =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.value
+        : ''
+    if (typeof value !== 'string' || !value) {
+      return
+    }
+    if (!this.data.dates.some(item => item.value === value)) {
+      return
+    }
     if (value === this.data.selectedDate) {
       return
     }
@@ -261,7 +304,16 @@ Page({
   },
 
   onSelectMeal(e: any) {
-    const meal = e.currentTarget.dataset.meal as MealId
+    if (this.data.saving) {
+      return
+    }
+    const meal =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.meal
+        : ''
+    if (!MEALS.some(item => item.id === meal)) {
+      return
+    }
     if (meal === this.data.meal) {
       return
     }
@@ -289,7 +341,7 @@ Page({
   },
 
   async onSaveTemplate() {
-    if (!this.ensureLoaded()) {
+    if (this.data.saving || !this.ensureLoaded()) {
       return
     }
     const dishIds = this.selectedDishIds()
@@ -298,22 +350,27 @@ Page({
       return
     }
     const mealLabel = this.mealLabel()
-    const res: any = await wx.showModal({
-      title: '存为菜单模板',
-      editable: true,
-      placeholderText: '给模板起个名字',
-      content: `${mealLabel}模板`,
-      confirmText: '保存',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    const meal = this.data.meal
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '存为菜单模板',
+        editable: true,
+        placeholderText: '给模板起个名字',
+        content: `${mealLabel}模板`,
+        confirmText: '保存',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     const name =
       String(res.content || '')
         .trim()
         .slice(0, 12) || `${mealLabel}模板`
-    const meal = this.data.meal
     const all = readTemplates()
     const same = all.find(
       template => template.meal === meal && template.name === name
@@ -336,7 +393,7 @@ Page({
   },
 
   async onApplyTemplate() {
-    if (!this.ensureLoaded()) {
+    if (this.data.saving || !this.ensureLoaded()) {
       return
     }
     const templates = this.data.templates
@@ -344,6 +401,8 @@ Page({
       wx.showToast({ title: '还没有模板，先存一个', icon: 'none' })
       return
     }
+    const mealLabel = this.mealLabel()
+    const meal = this.data.meal
     const itemList = templates.map(
       template => `${template.name} · ${template.dishIds.length} 道`
     )
@@ -360,19 +419,22 @@ Page({
       return
     }
     if (index === templates.length) {
-      const confirm: any = await wx.showModal({
-        title: '清空本餐模板？',
-        content: `会删除${this.mealLabel()}的 ${templates.length} 个菜单模板，已排好的菜单不受影响。`,
-        confirmText: '清空',
-        cancelText: '算了'
-      })
-      if (!confirm.confirm) {
+      let confirm: any
+      try {
+        confirm = await wx.showModal({
+          title: '清空本餐模板？',
+          content: `会删除${mealLabel}的 ${templates.length} 个菜单模板，已排好的菜单不受影响。`,
+          confirmText: '清空',
+          cancelText: '算了'
+        })
+      } catch (e) {
+        return
+      }
+      if (!confirm || !confirm.confirm) {
         return
       }
       writeTemplates(
-        readTemplates().filter(
-          template => template.meal !== this.data.meal
-        )
+        readTemplates().filter(template => template.meal !== meal)
       )
       this.refreshTemplates()
       this.pushTemplates()
@@ -442,16 +504,17 @@ Page({
         dishIds,
         open: this.data.open
       })
-      wx.showToast({ title: '菜单已保存', icon: 'none' })
-      backAfter(500)
     } catch (e: any) {
+      // 成功后保持 saving 直到返回上一页，避免 500ms 窗口内连点重复保存
+      this.setData({ saving: false })
       wx.showToast({
         title: String((e && e.message) || '保存失败').slice(0, 40),
         icon: 'none'
       })
-    } finally {
-      this.setData({ saving: false })
+      return
     }
+    wx.showToast({ title: '菜单已保存', icon: 'none' })
+    backAfter(500)
   },
 
   async onCopyToComing() {
@@ -471,13 +534,18 @@ Page({
     const mealName =
       meal === 'breakfast' ? '早餐' : meal === 'lunch' ? '午餐' : '晚餐'
     const targets = this.data.dates.slice(1, 8)
-    const res: any = await wx.showModal({
-      title: '复制到未来 7 天？',
-      content: `把这 ${dishIds.length} 道菜复制到未来 7 天（明天起）的${mealName}，会覆盖那几天已有的安排。`,
-      confirmText: '复制',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '复制到未来 7 天？',
+        content: `把这 ${dishIds.length} 道菜复制到未来 7 天（明天起）的${mealName}，会覆盖那几天已有的安排。`,
+        confirmText: '复制',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     this.setData({ saving: true })
@@ -492,45 +560,52 @@ Page({
         })
         done++
       }
-      wx.showToast({ title: `已复制到 ${done} 天`, icon: 'none' })
-      backAfter(600)
     } catch (e: any) {
+      this.setData({ saving: false })
       wx.showToast({
         title: `第 ${done + 1} 天复制失败：${String(
           (e && e.message) || '请重试'
         ).slice(0, 20)}`,
         icon: 'none'
       })
-    } finally {
-      this.setData({ saving: false })
+      return
     }
+    wx.showToast({ title: `已复制到 ${done} 天`, icon: 'none' })
+    backAfter(600)
   },
 
   async onReset() {
     if (this.data.saving || !this.ensureLoaded()) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '恢复默认菜单？',
-      content: '会删除这一天的菜单，首页恢复显示所有适合这一餐的菜品。',
-      confirmText: '恢复',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    const date = this.data.selectedDate
+    const meal = this.data.meal
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '恢复默认菜单？',
+        content: '会删除这一天的菜单，首页恢复显示所有适合这一餐的菜品。',
+        confirmText: '恢复',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     this.setData({ saving: true })
     try {
-      await deleteMenu(this.data.selectedDate, this.data.meal)
-      wx.showToast({ title: '已恢复默认', icon: 'none' })
-      backAfter(500)
+      await deleteMenu(date, meal)
     } catch (e: any) {
+      this.setData({ saving: false })
       wx.showToast({
         title: String((e && e.message) || '操作失败').slice(0, 40),
         icon: 'none'
       })
-    } finally {
-      this.setData({ saving: false })
+      return
     }
+    wx.showToast({ title: '已恢复默认', icon: 'none' })
+    backAfter(500)
   }
 })

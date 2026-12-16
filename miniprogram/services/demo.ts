@@ -3131,10 +3131,14 @@ export async function deleteMenu(
   meal: MealId
 ): Promise<{ date: string; meal: MealId }> {
   await delay(60)
+  const safeDate = normalizeDemoMenuDate(date)
+  if ((['breakfast', 'lunch', 'dinner'] as MealId[]).indexOf(meal) === -1) {
+    throw new Error('请选择餐次')
+  }
   const menus = loadMenus()
-  delete menus[`${date}_${meal}`]
+  delete menus[`${safeDate}_${meal}`]
   saveMenus()
-  return { date, meal }
+  return { date: safeDate, meal }
 }
 
 const MENU_TEMPLATES_KEY = 'kfl_menu_templates_server_v1'
@@ -3151,10 +3155,18 @@ function loadServerTemplates(): MenuTemplate[] {
 
 export async function getMenuTemplates(): Promise<MenuTemplate[]> {
   await delay(60)
-  return loadServerTemplates().map(item => ({
-    ...item,
-    dishIds: [...item.dishIds]
-  }))
+  return loadServerTemplates()
+    .filter(item => item && typeof item === 'object')
+    .map(item => ({
+      ...item,
+      name: String(item.name || '')
+        .trim()
+        .slice(0, 12),
+      dishIds: Array.isArray(item.dishIds)
+        ? item.dishIds.filter(id => typeof id === 'string')
+        : []
+    }))
+    .filter(item => item.name && item.dishIds.length)
 }
 
 export async function exportData(): Promise<BackupData> {
@@ -3212,7 +3224,9 @@ export async function saveMenuTemplates(
       dishIds: Array.isArray(item.dishIds)
         ? item.dishIds.filter(id => typeof id === 'string').slice(0, 50)
         : [],
-      updatedAt: Number(item.updatedAt || Date.now())
+      updatedAt: Number.isFinite(Number(item.updatedAt)) && Number(item.updatedAt) > 0
+        ? Number(item.updatedAt)
+        : Date.now()
     }))
     .filter(item => item.name && item.dishIds.length)
   try {
@@ -3232,7 +3246,34 @@ export async function getMenuForDate(
   if (!menu) {
     return { exists: false, date, meal, dishIds: [], open: true }
   }
-  return JSON.parse(JSON.stringify(menu))
+  return {
+    exists: true,
+    date,
+    meal,
+    dishIds: Array.isArray(menu.dishIds)
+      ? menu.dishIds.filter(id => typeof id === 'string')
+      : [],
+    open: menu.open !== false
+  }
+}
+
+// 与云函数 normalizeMenuDate 同口径：只能安排今天到 7 天内的菜单
+function normalizeDemoMenuDate(value: any): string {
+  const todayKey = chinaDateKey(Date.now())
+  let date = String(value || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    date = todayKey
+  }
+  const todayStart = Date.parse(todayKey + 'T00:00:00+08:00')
+  const start = Date.parse(date + 'T00:00:00+08:00')
+  if (
+    !isFinite(start) ||
+    start < todayStart ||
+    start > todayStart + 7 * 24 * 60 * 60 * 1000
+  ) {
+    throw new Error('只能安排今天到 7 天内的菜单')
+  }
+  return date
 }
 
 // 演示也按北京时间算日期，和云函数保持同一口径
@@ -3380,15 +3421,27 @@ export async function saveMenu(payload: {
   open: boolean
 }): Promise<DailyMenu> {
   await delay(80)
+  const date = normalizeDemoMenuDate(payload.date)
+  if (
+    (['breakfast', 'lunch', 'dinner'] as MealId[]).indexOf(payload.meal) === -1
+  ) {
+    throw new Error('请选择餐次')
+  }
+  const dishIds: string[] = []
+  ;(Array.isArray(payload.dishIds) ? payload.dishIds : []).forEach(id => {
+    if (typeof id === 'string' && id && dishIds.indexOf(id) === -1) {
+      dishIds.push(id)
+    }
+  })
   const menus = loadMenus()
   const data: DailyMenu = {
     exists: true,
-    date: payload.date,
+    date,
     meal: payload.meal,
-    dishIds: (payload.dishIds || []).slice(),
+    dishIds: dishIds.slice(0, 50),
     open: payload.open !== false
   }
-  menus[`${payload.date}_${payload.meal}`] = data
+  menus[`${date}_${payload.meal}`] = data
   saveMenus()
   return JSON.parse(JSON.stringify(data))
 }

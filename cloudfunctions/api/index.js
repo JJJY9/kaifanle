@@ -2234,9 +2234,20 @@ async function getMenuDoc(date, meal) {
   await ensureCollection('menus')
   try {
     const res = await db.collection('menus').doc(menuDocId(date, meal)).get()
+    const doc = res.data || {}
     return Object.assign(
       { exists: true, date, meal, dishIds: [], open: true },
-      res.data
+      doc,
+      {
+        exists: true,
+        date,
+        meal,
+        // 旧数据/手改文档可能缺字段或类型不对，统一兜底，客户端直接 forEach/length
+        dishIds: Array.isArray(doc.dishIds)
+          ? doc.dishIds.filter(id => typeof id === 'string')
+          : [],
+        open: doc.open !== false
+      }
     )
   } catch (e) {
     if (isMissingDocError(e)) {
@@ -2279,7 +2290,11 @@ async function saveMenuTemplates(payload, openid) {
             .slice(0, 50)
         : []
       const id = String((item && item.id) || `tpl-${index}`).slice(0, 40)
-      const updatedAt = Number((item && item.updatedAt) || Date.now())
+      const rawUpdatedAt = Number(item && item.updatedAt)
+      const updatedAt =
+        isFinite(rawUpdatedAt) && rawUpdatedAt > 0
+          ? rawUpdatedAt
+          : Date.now()
       return { id, name, meal, dishIds, updatedAt }
     })
     .filter(item => item.name && item.dishIds.length)
@@ -2396,7 +2411,8 @@ async function saveMenu(payload, openid) {
   return Object.assign({ exists: true }, data)
 }
 
-async function deleteMenu(payload, openid) {  await requireAdmin(openid)
+async function deleteMenu(payload, openid) {
+  await requireAdmin(openid)
   if (!payload) {
     throw new Error('参数不完整')
   }
@@ -2409,7 +2425,10 @@ async function deleteMenu(payload, openid) {  await requireAdmin(openid)
   try {
     await db.collection('menus').doc(menuDocId(date, meal)).remove()
   } catch (e) {
-    // 菜单本来就不存在
+    // 本来就不存在视为已删除；额度/网络等错误要上抛，不能假报「已恢复默认」
+    if (!isMissingDocError(e)) {
+      throw e
+    }
   }
   return { date, meal }
 }

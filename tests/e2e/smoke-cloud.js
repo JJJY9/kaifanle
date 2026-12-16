@@ -17,6 +17,7 @@ let transactionsEnabled = true
 let beforeQueryUpdate = null
 let beforeQueryGet = null
 let beforeDocGet = null
+let beforeDocRemove = null
 let beforeAdd = null
 let afterAdd = null
 
@@ -195,6 +196,11 @@ function makeCollection(name) {
           return { stats: { updated: 1 } }
         },
         async remove() {
+          if (typeof beforeDocRemove === 'function') {
+            const hook = beforeDocRemove
+            beforeDocRemove = null
+            hook(name, id)
+          }
           const existed = ensure(name).delete(id)
           return { stats: { removed: existed ? 1 : 0 } }
         }
@@ -2285,6 +2291,93 @@ async function run() {
     'admin-openid'
   )
   assert.strictEqual(res.data.length, 0)
+
+  // 模板 updatedAt 为非数字字符串时不能落库成 NaN
+  res = await call(
+    'saveMenuTemplates',
+    {
+      templates: [
+        {
+          id: 'tpl-nan',
+          name: '晚餐B',
+          meal: 'dinner',
+          dishIds: ['d01'],
+          updatedAt: 'abc'
+        }
+      ]
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.ok(
+    Number.isFinite(res.data[0].updatedAt) && res.data[0].updatedAt > 0,
+    'updatedAt 应为有效时间戳'
+  )
+  res = await call('saveMenuTemplates', { templates: [] }, 'admin-openid')
+  assert.strictEqual(res.data.length, 0)
+
+  // 畸形菜单文档（dishIds 非数组/open 非布尔）读取时按空菜单与默认接单兜底
+  ensure('menus').set(todayKey + '_breakfast', {
+    _id: todayKey + '_breakfast',
+    date: todayKey,
+    meal: 'breakfast',
+    dishIds: 'bad',
+    open: 'yes'
+  })
+  res = await call(
+    'getMenuForDate',
+    { date: todayKey, meal: 'breakfast' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data.dishIds, [])
+  assert.strictEqual(res.data.open, true)
+  ensure('menus').delete(todayKey + '_breakfast')
+
+  // 删除菜单遇到瞬时数据库错误要原样上抛，不能吞掉假报成功；缺文档仍视为已删除
+  res = await call(
+    'saveMenu',
+    { date: todayKey, meal: 'dinner', dishIds: ['d01'], open: true },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  beforeDocRemove = () => {
+    throw new Error('模拟删除失败')
+  }
+  res = await call(
+    'deleteMenu',
+    { date: todayKey, meal: 'dinner' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟删除失败') > -1)
+  res = await call(
+    'getMenuForDate',
+    { date: todayKey, meal: 'dinner' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.data.exists, true)
+  beforeDocRemove = () => {
+    throw new Error('document does not exist')
+  }
+  res = await call(
+    'deleteMenu',
+    { date: todayKey, meal: 'dinner' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  res = await call(
+    'deleteMenu',
+    { date: todayKey, meal: 'dinner' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  res = await call(
+    'getMenuForDate',
+    { date: todayKey, meal: 'dinner' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.data.exists, false)
 
   // 数据备份：仅管理员，返回配置与各集合快照
   res = await call('exportData', {}, 'girl-openid')
