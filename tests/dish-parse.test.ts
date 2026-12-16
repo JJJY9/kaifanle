@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {
   splitDishList,
   parseDishImportRows,
-  mealText
+  mealText,
+  buildImportResult
 } from '../miniprogram/utils/dish-parse'
 
 const categories: any[] = [
@@ -124,4 +125,43 @@ test('parseDishImportRows 分类名为空默认主食，忽略空行与行内空
 test('mealText 输出中文餐次', () => {
   assert.equal(mealText(['breakfast', 'dinner']), '早餐/晚餐')
   assert.equal(mealText([]), '')
+})
+
+test('parseDishImportRows 分类未加载时提示分类未加载而不是分类不存在', () => {
+  const rows = parseDishImportRows(
+    'A菜,5,小炒,午\nB菜,5,夜宵,午',
+    [],
+    { categoriesUnavailable: true }
+  )
+  assert.equal(rows[0].error, '分类还没加载出来')
+  assert.equal(rows[1].error, '分类还没加载出来')
+  const normal = parseDishImportRows('A菜,5,小炒,午', [])
+  assert.equal(normal[0].error, '分类「小炒」不存在')
+})
+
+test('buildImportResult 汇总成功数并列出失败原因', () => {
+  assert.deepEqual(buildImportResult(3, []), {
+    text: '成功导入 3 道',
+    warn: false
+  })
+  const partial = buildImportResult(2, [
+    { name: '番茄炒蛋', reason: '已有同名菜品' },
+    { name: '坏行', reason: '价格不对' }
+  ])
+  assert.equal(
+    partial.text,
+    '成功导入 2 道，跳过 2 道（番茄炒蛋：已有同名菜品；坏行：价格不对）'
+  )
+  assert.equal(partial.warn, false)
+  const allFailed = buildImportResult(0, [
+    { name: 'A', reason: '权限不足' },
+    { name: 'B', reason: '权限不足' },
+    { name: '', reason: '缺少菜名' },
+    { name: 'D', reason: '保存失败' }
+  ])
+  assert.equal(
+    allFailed.text,
+    '成功导入 0 道，跳过 4 道（A：权限不足；B：权限不足；（空）：缺少菜名 等 4 道）'
+  )
+  assert.equal(allFailed.warn, true)
 })

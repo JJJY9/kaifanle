@@ -10,15 +10,16 @@
       placeholder="番茄炒蛋,12,小炒,午晚,20,5&#10;紫菜蛋花汤,6,汤羹,午晚&#10;豆浆,3,饮品,早,50,1.5"
       value="{{text}}"
       maxlength="2000"
+      disabled="{{importing}}"
       bindinput="onText"
     ></textarea>
     <view class="import-tip">餐次可写：早 / 午 / 晚 / 午晚，留空默认午晚；库存留空或填 -1 表示不限量；最后一位可填每份成本</view>
     <view
       wx:if="{{categoryLoadFailed}}"
-      class="import-fail"
+      class="import-fail {{importing || categoryLoading ? 'is-disabled' : ''}}"
       bindtap="onRetryCategories"
-    >分类没加载出来，点这里重试</view>
-    <view class="import-example" bindtap="onFillExample">填入示例</view>
+    >{{categoryLoading ? '正在重新加载分类…' : '分类没加载出来，点这里重试'}}</view>
+    <view class="import-example {{importing ? 'is-disabled' : ''}}" bindtap="onFillExample">填入示例</view>
   </view>
 
   <view wx:if="{{parsed.length}}" class="preview card">
@@ -37,5 +38,5 @@
     class="import-btn {{importing ? 'disabled' : ''}}"
     bindtap="onImport"
   >{{importing ? '导入中…' : '开始导入'}}</view>
-  <view wx:if="{{result}}" class="import-result">{{result}}</view>
+  <view wx:if="{{result}}" class="import-result {{resultWarn ? 'warn' : ''}}">{{result}}</view>
 </view>

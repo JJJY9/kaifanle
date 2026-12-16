@@ -146,4 +146,14 @@
   border-radius: 18rpx;
   font-size: 23rpx;
   font-weight: 700;
+  word-break: break-all;
+}
+
+.import-result.warn {
+  background: #FDECE6;
+  color: #D9431C;
+}
+
+.is-disabled {
+  opacity: 0.5;
 }

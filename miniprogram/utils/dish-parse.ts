@@ -61,9 +61,39 @@ function parseMealInput(text: string): { meals: MealId[]; invalid: boolean } {
   return { meals, invalid: false }
 }
 
+export interface ParseImportOptions {
+  // 分类请求失败且尚无可用分类时，区分「分类没加载出来」与「分类名写错」
+  categoriesUnavailable?: boolean
+}
+
+export interface ImportFailure {
+  name: string
+  reason: string
+}
+
+export function buildImportResult(
+  done: number,
+  failures: ImportFailure[]
+): { text: string; warn: boolean } {
+  const failed = failures.length
+  if (!failed) {
+    return { text: `成功导入 ${done} 道`, warn: false }
+  }
+  const shown = failures
+    .slice(0, 3)
+    .map(item => `${item.name || '（空）'}：${item.reason}`)
+    .join('；')
+  const detail = failed > 3 ? `${shown} 等 ${failed} 道` : shown
+  return {
+    text: `成功导入 ${done} 道，跳过 ${failed} 道（${detail}）`,
+    warn: done === 0
+  }
+}
+
 export function parseDishImportRows(
   text: string,
-  categories: Category[]
+  categories: Category[],
+  options: ParseImportOptions = {}
 ): ParsedImportRow[] {
   const categoryMap: Record<string, Category> = {}
   ;(categories || []).forEach(category => {
@@ -109,7 +139,9 @@ export function parseDishImportRows(
       } else if (!isFinite(price) || price < 0 || price > 999) {
         error = '价格不对'
       } else if (!category) {
-        error = `分类「${categoryName}」不存在`
+        error = options.categoriesUnavailable
+          ? '分类还没加载出来'
+          : `分类「${categoryName}」不存在`
       } else if (mealResult.invalid) {
         error = '餐次只写早/午/晚'
       } else if (stockInvalid) {
