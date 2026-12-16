@@ -44,3 +44,20 @@ test('pickMealDishes 空菜单与非法入参安全返回', () => {
   assert.equal(result.picked.length, 0)
   assert.equal(result.missing, 1)
 })
+
+test('pickMealDishes 菜单里重复的 dishId 只展示一次且不重复计缺失', () => {
+  const dishMap: Record<string, any> = {
+    d01: makeDish('d01'),
+    d02: makeDish('d02', { status: 'off' })
+  }
+  const result = pickMealDishes(
+    ['d01', 'd01', 'd02', 'd02', 'd99'],
+    dishMap,
+    'lunch'
+  )
+  assert.deepEqual(
+    result.picked.map(dish => dish.id),
+    ['d01']
+  )
+  assert.equal(result.missing, 2)
+})

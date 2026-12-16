@@ -12,10 +12,18 @@ export function pickMealDishes(
   dishMap: Record<string, Dish>,
   meal: MealId
 ): MealDishPick {
-  const ids = Array.isArray(dishIds) ? dishIds : []
+  const raw = Array.isArray(dishIds) ? dishIds : []
+  // 菜单里重复的 dishId 只展示一次，否则列表会出现重复 key 的菜品卡
+  const seen: Record<string, boolean> = {}
   const picked: Dish[] = []
-  ids.forEach(id => {
-    const dish = dishMap[id]
+  let missing = 0
+  raw.forEach(rawId => {
+    const id = String(rawId == null ? '' : rawId)
+    if (seen[id]) {
+      return
+    }
+    seen[id] = true
+    const dish = dishMap ? dishMap[id] : undefined
     if (
       dish &&
       dish.status !== 'off' &&
@@ -23,7 +31,9 @@ export function pickMealDishes(
       dish.meals.indexOf(meal) > -1
     ) {
       picked.push(dish)
+    } else {
+      missing += 1
     }
   })
-  return { picked, missing: ids.length - picked.length }
+  return { picked, missing }
 }
