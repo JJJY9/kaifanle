@@ -252,6 +252,36 @@ if (fs.existsSync(apiPath) && fs.existsSync(serverPath)) {
   }
 }
 
+// 8.5 源码里的页面路由必须已在 app.json 注册
+const projectRefs = require('./project-refs')
+const routeFiles = files
+  .filter(f => /\.(ts|js|wxml)$/.test(f) && !f.endsWith('.d.ts'))
+  .map(f => ({
+    rel: path.relative(ROOT, f).replace(/\\/g, '/'),
+    source: fs.readFileSync(f, 'utf8')
+  }))
+for (const problem of projectRefs.findUnknownRoutes(routeFiles, appJson.pages || [])) {
+  errors.push(problem)
+}
+
+// 8.6 客户端 api 与演示服务 demo 的导出动作一一对应
+const SERVICE_ALIASES = {
+  getFavoritesCloud: 'getFavorites',
+  saveFavoritesCloud: 'saveFavorites',
+  getEatenCloud: 'getEaten',
+  saveEatenCloud: 'saveEaten'
+}
+const demoPath = path.join(__dirname, '..', 'miniprogram', 'services', 'demo.ts')
+if (fs.existsSync(apiPath) && fs.existsSync(demoPath)) {
+  for (const problem of projectRefs.checkServiceParity(
+    fs.readFileSync(apiPath, 'utf8'),
+    fs.readFileSync(demoPath, 'utf8'),
+    SERVICE_ALIASES
+  )) {
+    errors.push(problem)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
