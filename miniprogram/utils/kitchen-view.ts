@@ -1,5 +1,6 @@
 import { MEALS, NEXT_ACTION, STATUS_TEXT, mealName } from './constants'
 import {
+  clipText,
   formatTime,
   itemSummary,
   dateLabel,
@@ -166,9 +167,7 @@ export function buildKitchenOrderView(
       }
       const prefix = last.role === 'admin' ? '掌勺人' : '她'
       const content = String(last.content || '')
-      return `${prefix}：${
-        content.length > 30 ? content.slice(0, 30) + '…' : content
-      }`
+      return `${prefix}：${clipText(content, 30)}`
     })(),
     messageBadge: Math.max(0, Math.floor(asQty(src.adminUnread))),
     allergyText: (() => {

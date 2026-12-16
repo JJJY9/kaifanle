@@ -174,3 +174,42 @@ test('demo acceptPendingOrders：今天及更早的待接单才接，老订单�
   )
   assert.equal(byId['ap-future'].status, 'pending')
 })
+
+test('demo 留言/催单/改备注：缺单报「订单不存在」、催单 5 分钟冷却、备注未变不刷新 noteUpdatedAt', async () => {
+  resetStorage()
+  await seedOrders([
+    makeOrder('msg-pending', { note: '少辣', status: 'pending' }),
+    makeOrder('msg-completed', { status: 'completed' })
+  ])
+  const demo = freshDemo()
+  await expectError(() => demo.urgeOrder('no-such-order'), /订单不存在/)
+  await expectError(
+    () => demo.urgeOrder('msg-completed'),
+    /这一单不用催啦/
+  )
+  const urged = await demo.urgeOrder('msg-pending')
+  assert.equal(urged.urgeCount, 1)
+  assert.ok(urged.urgedAt > 0)
+  await expectError(() => demo.urgeOrder('msg-pending'), /刚催过啦/)
+
+  const message = await demo.sendOrderMessage('msg-pending', ' ' + '😀'.repeat(120))
+  assert.equal(Array.from(message.content).length, 100)
+  assert.equal(message.role, 'customer')
+  await expectError(() => demo.sendOrderMessage('no-such-order', '在吗'), /订单不存在/)
+  const listed = await demo.getAllOrders()
+  assert.equal(
+    listed.find((order: any) => order.id === 'msg-pending').adminUnread,
+    1
+  )
+  const afterMessage = await demo.getOrder('msg-pending')
+  assert.equal(afterMessage.messages[0].content, message.content)
+  assert.equal(afterMessage.adminUnread, 0)
+
+  // 备注没变：不写库、不刷新 noteUpdatedAt，厨房不会误以为备注刚改过
+  const untouched = await demo.updateOrderNote('msg-pending', ' 少辣 ')
+  assert.equal(untouched.note, '少辣')
+  assert.equal(untouched.noteUpdatedAt, undefined)
+  const changed = await demo.updateOrderNote('msg-pending', '多放饭')
+  assert.equal(changed.note, '多放饭')
+  assert.ok(changed.noteUpdatedAt > 0)
+})

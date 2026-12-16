@@ -336,13 +336,15 @@ Page({
     this.setData({ sendingMessage: true })
     try {
       const message = await sendOrderMessage(this.orderId, content)
-      const view = {
-        ...message,
-        key: message.id,
-        roleText: message.role === 'admin' ? '掌勺人' : '她',
-        timeText: `${formatDate(message.at)} ${formatTime(message.at)}`
-      }
-      const nextMessages = (this.data.messages || []).concat([view])
+      const nextMessages = (this.data.messages || []).concat([
+        {
+          ...message,
+          key: message.id || `${this.data.messages.length}-${message.at}`,
+          roleText: message.role === 'admin' ? '掌勺人' : '她',
+          timeText: `${formatDate(message.at)} ${formatTime(message.at)}`,
+          readText: '未读'
+        }
+      ])
       this.setData({
         messageDraft: '',
         messages: nextMessages,
@@ -785,7 +787,10 @@ Page({
     }
     this._urging = true
     try {
-      await urgeOrder(order.id)
+      const updated = await urgeOrder(order.id)
+      if (!updated) {
+        throw new Error('订单不存在')
+      }
       wx.showToast({ title: '帮你催啦，掌勺人马上看', icon: 'none' })
       this.load()
     } catch (e: any) {

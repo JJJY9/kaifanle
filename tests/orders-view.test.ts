@@ -275,3 +275,29 @@ test('groupOrdersView 按日期倒序分组并按创建时间排序', () => {
   assert.equal(collapsed[1].collapsed, false)
   assert.deepEqual(groupOrdersView(null as any, {}), [])
 })
+
+test('buildOrdersView：留言与备注预览按码点截断，emoji 不被切半', () => {
+  const emoji = '😀'
+  const { view } = buildOrdersView(
+    [
+      {
+        id: 'emoji',
+        status: 'pending',
+        meal: 'lunch',
+        createdAt: 1765760000000,
+        scheduledDate: '2026-12-15',
+        items: [],
+        note: emoji.repeat(50),
+        messages: [{ role: 'customer', content: emoji.repeat(30), at: 1 }]
+      }
+    ],
+    {},
+    '2026-12-15'
+  )
+  const loneSurrogate =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  assert.equal(view[0].lastMessageText, `她：${emoji.repeat(24)}…`)
+  assert.equal(view[0].noteText, `${emoji.repeat(40)}…`)
+  assert.equal(loneSurrogate.test(view[0].lastMessageText), false)
+  assert.equal(loneSurrogate.test(view[0].noteText), false)
+})

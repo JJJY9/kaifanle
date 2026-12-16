@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  clipText,
   dateInputString,
   dateLabel,
   formatDate,
@@ -116,4 +117,24 @@ test('formatElapsed 秒数转 mm:ss', () => {
   assert.equal(formatElapsed(-5), '00:00')
   assert.equal(formatElapsed(NaN), '00:00')
   assert.equal(formatElapsed(undefined as any), '00:00')
+})
+
+test('clipText 按码点截断补省略号，emoji 不被切成半个', () => {
+  assert.equal(clipText('一二三', 5), '一二三')
+  assert.equal(clipText('一二三四五六', 4), '一二三四…')
+  assert.equal(clipText('😀😀😀', 2), '😀😀…')
+  // 16 个 emoji 是 32 个 UTF-16 单元，按码点算未超过 30 应原样保留
+  assert.equal(clipText('😀'.repeat(16), 30), '😀'.repeat(16))
+  const clipped = clipText('😀'.repeat(40), 30)
+  assert.equal(Array.from(clipped).length, 31)
+  assert.equal(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+      clipped
+    ),
+    false,
+    '不能留下孤立代理项'
+  )
+  assert.equal(clipText(null, 5), '')
+  assert.equal(clipText(undefined, 5), '')
+  assert.equal(clipText('abc', 0), '…')
 })

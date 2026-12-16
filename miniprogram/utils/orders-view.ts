@@ -1,6 +1,7 @@
 import { STATUS_TEXT, mealName } from './constants'
 import { sameDayWaitText } from './wait'
 import {
+  clipText,
   formatTime,
   itemSummary,
   dateLabel,
@@ -75,12 +76,10 @@ export function buildOrdersView(
         }
         const prefix = last.role === 'admin' ? '掌勺人' : '她'
         const content = String(last.content || '')
-        return `${prefix}：${
-          content.length > 24 ? content.slice(0, 24) + '…' : content
-        }`
+        return `${prefix}：${clipText(content, 24)}`
       })(),
       messageBadge: Math.max(0, Math.floor(Number(order.customerUnread) || 0)),
-      noteText: note.length > 40 ? note.slice(0, 40) + '…' : note,
+      noteText: clipText(note, 40),
       groupKey,
       groupDateText: groupKey ? groupKey.slice(5) : '',
       // 相对日期与 isPreorder / waitedText 统一使用调用方传入的 today，

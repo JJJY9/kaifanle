@@ -3613,7 +3613,9 @@ async function appendOrderMessage(id, message, role) {
         transaction = await db.startTransaction()
         const res = await transaction.collection('orders').doc(id).get()
         if (!res.data) {
-          throw new Error('订单不存在')
+          const missing = new Error('订单不存在')
+          missing.throwImmediately = true
+          throw missing
         }
         await transaction
           .collection('orders')
@@ -3628,6 +3630,10 @@ async function appendOrderMessage(id, message, role) {
           } catch (e) {
             // 回滚失败时忽略，继续重试
           }
+        }
+        // 订单已被删除：重试无意义，也不能落到下面无上限的 push 追加分支
+        if (err && (err.throwImmediately || isMissingDocError(err))) {
+          throw new Error('订单不存在')
         }
         if (attempt === 2) {
           console.warn('[api] 订单留言事务失败，退化为原子追加:', err)
@@ -3791,10 +3797,11 @@ async function updateOrderSlot(payload, openid) {
 
 // 顾客催单：只记录时间，厨房端展示「她催了」；5 分钟内不能重复催。
 async function urgeOrder(payload, openid) {
-  if (!payload.id) {
+  const id = String((payload && payload.id) || '')
+  if (!id) {
     throw new Error('缺少订单 ID')
   }
-  const order = await getOrderDoc(payload.id)
+  const order = await getOrderDoc(id)
   if (order._openid !== openid) {
     throw new Error('只能催自己的订单')
   }
@@ -3817,7 +3824,7 @@ async function urgeOrder(payload, openid) {
     .where(
       Object.assign(
         {
-          _id: payload.id,
+          _id: id,
           status: _.in(['pending', 'accepted', 'cooking'])
         },
         casCond

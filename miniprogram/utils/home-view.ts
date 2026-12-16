@@ -1,6 +1,6 @@
 import type { MealId } from '../services/types'
 import { STATUS_TEXT, mealName } from './constants'
-import { dateInputString, dateLabel, itemSummary } from './format'
+import { clipText, dateInputString, dateLabel, itemSummary } from './format'
 import { sameDayWaitText } from './wait'
 
 // 首页「今天这单」卡片视图
@@ -150,7 +150,7 @@ export function buildActiveOrderView(
     if (content) {
       lastMessageText = `${
         lastMessage.role === 'admin' ? '掌勺人' : '她'
-      }：${content.slice(0, 24)}${content.length > 24 ? '…' : ''}`
+      }：${clipText(content, 24)}`
     }
   }
   const expectedRaw = String(order.expectedTime || '').trim()

@@ -1576,9 +1576,14 @@ export async function updateOrderNote(
   if (['pending', 'accepted'].indexOf(order.status) === -1) {
     throw new Error('开火后就不能改备注啦')
   }
-  order.note = Array.from(String(note || '').trim())
+  const noteText = Array.from(String(note || '').trim())
     .slice(0, 100)
     .join('')
+  // 与云函数一致：内容没变不写库，免得无谓刷新 noteUpdatedAt 让厨房误以为备注刚改过
+  if (noteText === String(order.note || '')) {
+    return { ...order }
+  }
+  order.note = noteText
   order.noteUpdatedAt = Date.now()
   saveOrders()
   return { ...order }
@@ -1715,7 +1720,7 @@ export async function urgeOrder(id: string): Promise<Order | null> {
   const orders = loadOrders()
   const order = orders.find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (['pending', 'accepted', 'cooking'].indexOf(order.status) === -1) {
     throw new Error('这一单不用催啦')

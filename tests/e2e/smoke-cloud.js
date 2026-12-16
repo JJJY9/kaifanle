@@ -905,6 +905,42 @@ async function run() {
   )
   assert.strictEqual(res.ok, false)
 
+  // 给不存在的订单留言：直接报「订单不存在」
+  res = await call(
+    'sendOrderMessage',
+    { id: 'no-such-order-id', content: '在吗' },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
+  // 读单之后、追加留言之前订单被删（事务读不到文档）：同样立即报「订单不存在」，
+  // 不再空转重试三次后把底层数据库错误抛给用户
+  const messageOrderId = created.data.id
+  const messageOrderSnapshot = clone(ensure('orders').get(messageOrderId))
+  let messageOrderGets = 0
+  const watchMessageDoc = (name, id) => {
+    if (name === 'orders' && id === messageOrderId) {
+      messageOrderGets++
+      if (messageOrderGets === 1) {
+        beforeDocGet = watchMessageDoc
+        return
+      }
+      ensure('orders').delete(messageOrderId)
+      return
+    }
+    beforeDocGet = watchMessageDoc
+  }
+  beforeDocGet = watchMessageDoc
+  res = await call(
+    'sendOrderMessage',
+    { id: messageOrderId, content: '还在吗' },
+    'girl-openid'
+  )
+  beforeDocGet = null
+  ensure('orders').set(messageOrderId, messageOrderSnapshot)
+  assert.strictEqual(res.ok, false)
+  assert.strictEqual(String(res.error), '订单不存在')
+
   // 新订单通知发给管理员
   assert.strictEqual(sentMessages.length, 1)
   assert.strictEqual(sentMessages[0].touser, 'admin-openid')
@@ -1621,6 +1657,12 @@ async function run() {
   assert.ok(String(res.error).indexOf('吃完才能回复') > -1)
 
   // 催单：只有本人能催，5 分钟内不能重复
+  res = await call('urgeOrder', {}, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('缺少订单 ID') > -1)
+  res = await call('urgeOrder', { id: 'no-such-order-id' }, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
   res = await call('urgeOrder', { id: order2.data.id }, 'stranger-openid')
   assert.strictEqual(res.ok, false)
   res = await call('urgeOrder', { id: order2.data.id }, 'girl-openid')

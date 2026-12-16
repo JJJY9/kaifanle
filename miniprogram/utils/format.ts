@@ -93,6 +93,17 @@ export function itemSummary(names: string[]): string {
   return names.length > 1 ? `${names[0]} 等 ${names.length} 样` : names[0]
 }
 
+// 按码点截断，超长补省略号：直接用 slice 会把 emoji 代理对切成半个乱码
+export function clipText(value: any, max: number): string {
+  const text = String(value === null || value === undefined ? '' : value)
+  const chars = Array.from(text)
+  const limit = Math.max(0, Math.floor(Number(max) || 0))
+  if (chars.length <= limit) {
+    return text
+  }
+  return chars.slice(0, limit).join('') + '…'
+}
+
 // 秒数格式化为 mm:ss（超过 99 分钟时分钟位自然增长）
 export function formatElapsed(seconds: number): string {
   const total = Math.max(0, Math.floor(Number(seconds) || 0))

@@ -462,3 +462,38 @@ test('buildKitchenDishView：畸形菜品/分类数据不抛错', () => {
   assert.equal(isKitchenDishFilterKey('nope'), false)
   assert.equal(isKitchenDishFilterKey(null), false)
 })
+
+test('buildKitchenOrderView：留言预览按码点截断，16 个 emoji 不算超长', () => {
+  const emoji = '😀'
+  const now = tsAt(16, 12, 0)
+  const today = '2026-12-16'
+  const shortEmoji = buildKitchenOrderView(
+    {
+      id: 'k1',
+      status: 'pending',
+      createdAt: tsAt(16, 11, 30),
+      scheduledDate: today,
+      items: [],
+      messages: [{ role: 'customer', content: emoji.repeat(16), at: 1 }]
+    },
+    {},
+    now,
+    today
+  )
+  // 16 个 emoji 共 32 个 UTF-16 单元，按码点算未超过 30 应原样保留
+  assert.equal(shortEmoji.lastMessageText, `她：${emoji.repeat(16)}`)
+  const longEmoji = buildKitchenOrderView(
+    {
+      id: 'k2',
+      status: 'pending',
+      createdAt: tsAt(16, 11, 30),
+      scheduledDate: today,
+      items: [],
+      messages: [{ role: 'admin', content: emoji.repeat(40), at: 1 }]
+    },
+    {},
+    now,
+    today
+  )
+  assert.equal(longEmoji.lastMessageText, `掌勺人：${emoji.repeat(30)}…`)
+})
