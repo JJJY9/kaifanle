@@ -119,6 +119,24 @@ function invalidateMenuCache() {
   menuCache = {}
 }
 
+// 初始化/重置数据后把所有内存与本地缓存清干净，避免刚写入的种子数据被旧缓存挡住
+function resetAllCaches() {
+  categoriesCache = null
+  businessCache = null
+  menuCache = {}
+  kitchenStatusCache = null
+  invalidateOrderCaches()
+  expiringCouponsCache = null
+  pendingReviewCache = null
+  myStatsCache = null
+  dishStatsCache = {}
+  specialDaysCache = null
+  mySpecialDaysCache = null
+  mySpecialDaysWindowCache = {}
+  myProfileCache = null
+  invalidateDishCache()
+}
+
 export async function getCategories(): Promise<Category[]> {
   if (USE_CLOUD) {
     if (
@@ -407,6 +425,7 @@ export async function acceptPendingOrders(): Promise<{
     ? await callApi<{ done: number; total: number }>('acceptPendingOrders')
     : await demo.acceptPendingOrders()
   invalidateOrderCaches()
+  kitchenStatusCache = null
   return result
 }
 
@@ -475,6 +494,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   invalidateDishCache()
   myStatsCache = null
   dishStatsCache = {}
+  kitchenStatusCache = null
   return order
 }
 
@@ -489,6 +509,7 @@ export async function cancelOrder(
   invalidateDishCache()
   myStatsCache = null
   dishStatsCache = {}
+  kitchenStatusCache = null
   return order
 }
 
@@ -531,6 +552,9 @@ export async function updateOrderSlot(
       })
     : await demo.updateOrderSlot(id, meal, scheduledDate)
   invalidateOrderCaches()
+  // 改餐次/日期会改变「按用餐日期归周/归月」的统计与今天的排队数
+  myStatsCache = null
+  kitchenStatusCache = null
   return order
 }
 
@@ -591,6 +615,12 @@ export async function updateOrderStatus(
   invalidateOrderCaches()
   pendingReviewCache = null
   dishStatsCache = {}
+  // 完成单计入本周统计；拒单（cancelled）会回补库存并影响累计/月统计
+  myStatsCache = null
+  kitchenStatusCache = null
+  if (status === 'cancelled') {
+    invalidateDishCache()
+  }
   return order
 }
 
@@ -603,7 +633,9 @@ export async function getMe(): Promise<MeInfo> {
 
 export async function initDb(): Promise<InitResult> {
   if (USE_CLOUD) {
-    return callApi<InitResult>('initDb')
+    const result = await callApi<InitResult>('initDb')
+    resetAllCaches()
+    return result
   }
   return demo.initDb()
 }
@@ -774,7 +806,15 @@ export async function getMySpecialDays(
       const data = await callApi<SpecialDays>('getMySpecialDays', {
         windowDays: customWindow
       })
-      mySpecialDaysWindowCache = { [key]: { at: Date.now(), data } }
+      // 只保留当天的其它窗口缓存，避免不同窗口天数之间互相挤掉
+      const kept: Record<string, { at: number; data: SpecialDays }> = {}
+      Object.keys(mySpecialDaysWindowCache).forEach(existing => {
+        if (existing.indexOf(today + '_') === 0) {
+          kept[existing] = mySpecialDaysWindowCache[existing]
+        }
+      })
+      kept[key] = { at: Date.now(), data }
+      mySpecialDaysWindowCache = kept
       return cloneData(data)
     }
     const data = await callApi<SpecialDays>('getMySpecialDays', {})
@@ -861,6 +901,8 @@ export async function rollMenu(): Promise<any> {
   if (USE_CLOUD) {
     const result = await callApi<any>('rollMenu')
     invalidateMenuCache()
+    // 滚动会把已售罄菜品恢复供应，本地菜品缓存必须一起失效
+    invalidateDishCache()
     return result
   }
   return demo.rollMenu()

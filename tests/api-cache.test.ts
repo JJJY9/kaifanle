@@ -237,6 +237,197 @@ test('rateOrder / updateOrderStatus: 清空待评价与活动订单缓存', asyn
   assert.equal(countCalls('getMyPendingReviewCount'), 3)
 })
 
+test('updateOrderStatus: 完成/拒单分别清空统计、厨房忙闲与拒单后的菜品缓存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getDishes') {
+      return [{ id: 'd1', name: '番茄炒蛋', categoryId: 'c1', status: 'on' }]
+    }
+    if (action === 'getMyStats') {
+      return { total: 1, month: 1, monthSpend: 10, favorite: '', week: 0 }
+    }
+    if (action === 'getKitchenStatus') {
+      return { active: 1, busy: true }
+    }
+    if (action === 'updateOrderStatus') {
+      return { id: 'o1', status: 'completed' }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getDishes()
+  await api.getMyStats()
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getDishes'), 1)
+  assert.equal(countCalls('getMyStats'), 1)
+  assert.equal(countCalls('getKitchenStatus'), 1)
+
+  // 完成单：计入本周统计、厨房忙闲变化，但不动库存缓存
+  await api.updateOrderStatus('o1', 'completed')
+  await api.getMyStats()
+  await api.getKitchenStatus()
+  await api.getDishes()
+  assert.equal(countCalls('getMyStats'), 2)
+  assert.equal(countCalls('getKitchenStatus'), 2)
+  assert.equal(countCalls('getDishes'), 1)
+
+  // 拒单（cancelled）：回补库存，菜品缓存也要失效
+  await api.updateOrderStatus('o2', 'cancelled', '卖完了')
+  await api.getDishes()
+  await api.getMyStats()
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getDishes'), 2)
+  assert.equal(countCalls('getMyStats'), 3)
+  assert.equal(countCalls('getKitchenStatus'), 3)
+})
+
+test('updateOrderSlot: 改餐次/日期会清空我的统计与厨房忙闲缓存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getMyStats') {
+      return { total: 1, month: 1, monthSpend: 10, favorite: '', week: 0 }
+    }
+    if (action === 'getKitchenStatus') {
+      return { active: 0, busy: false }
+    }
+    if (action === 'updateOrderSlot') {
+      return { id: 'o1', meal: 'dinner', scheduledDate: '2026-12-18' }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getMyStats()
+  await api.getKitchenStatus()
+  await api.updateOrderSlot('o1', 'dinner', '2026-12-18')
+  await api.getMyStats()
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getMyStats'), 2)
+  assert.equal(countCalls('getKitchenStatus'), 2)
+})
+
+test('createOrder / cancelOrder / acceptPendingOrders: 清空厨房忙闲缓存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getKitchenStatus') {
+      return { active: 1, busy: true }
+    }
+    return { id: 'o1', no: 'A001', done: 1, total: 1 }
+  }
+
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getKitchenStatus'), 1)
+
+  await api.createOrder({} as any)
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getKitchenStatus'), 2)
+
+  await api.cancelOrder('o1')
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getKitchenStatus'), 3)
+
+  await api.acceptPendingOrders()
+  await api.getKitchenStatus()
+  assert.equal(countCalls('getKitchenStatus'), 4)
+})
+
+test('rollMenu: 滚动重置售罄后清空菜品缓存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getDishes') {
+      return [{ id: 'd1', name: '番茄炒蛋', categoryId: 'c1', status: 'soldout' }]
+    }
+    if (action === 'rollMenu') {
+      return { date: '2026-12-17', menus: [], restored: 1, skipped: false }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getDishes()
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 1)
+
+  await api.rollMenu()
+  await api.getDishes()
+  assert.equal(countCalls('getDishes'), 2)
+})
+
+test('getMySpecialDays: 不同自定义窗口的缓存互不挤掉', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string, payload: any) => {
+    if (action === 'getMySpecialDays') {
+      return {
+        today: todayKey(),
+        windowDays: Number(payload.windowDays || 4),
+        days: []
+      }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getMySpecialDays(false, 7)
+  await api.getMySpecialDays(false, 10)
+  assert.equal(countCalls('getMySpecialDays'), 2)
+
+  // 再次请求 7 天窗口仍命中缓存，没有被 10 天窗口冲掉
+  await api.getMySpecialDays(false, 7)
+  await api.getMySpecialDays(false, 10)
+  assert.equal(countCalls('getMySpecialDays'), 2)
+
+  await api.getMySpecialDays()
+  assert.equal(countCalls('getMySpecialDays'), 3)
+})
+
+test('initDb: 初始化后清空分类/营业/菜品/统计等全部缓存', async () => {
+  reset()
+  const api = freshApi()
+  cloudHandler = async (action: string) => {
+    if (action === 'getCategories') {
+      return [{ id: 'c1', name: '家常菜', color: '#FFD23F' }]
+    }
+    if (action === 'getBusiness') {
+      return { breakfast: { open: true, deadline: '09:30' } }
+    }
+    if (action === 'getDishes') {
+      return [{ id: 'd1', name: '番茄炒蛋', categoryId: 'c1', status: 'on' }]
+    }
+    if (action === 'getMyStats') {
+      return { total: 0, month: 0, monthSpend: 0, favorite: '', week: 0 }
+    }
+    if (action === 'initDb') {
+      return { created: 0, updated: 0 }
+    }
+    throw new Error('unexpected ' + action)
+  }
+
+  await api.getCategories()
+  await api.getBusiness()
+  await api.getDishes()
+  await api.getMyStats()
+  await api.getCategories()
+  await api.getBusiness()
+  await api.getDishes()
+  await api.getMyStats()
+  assert.equal(countCalls('getCategories'), 1)
+  assert.equal(countCalls('getBusiness'), 1)
+  assert.equal(countCalls('getDishes'), 1)
+  assert.equal(countCalls('getMyStats'), 1)
+
+  await api.initDb()
+  await api.getCategories()
+  await api.getBusiness()
+  await api.getDishes()
+  await api.getMyStats()
+  assert.equal(countCalls('getCategories'), 2)
+  assert.equal(countCalls('getBusiness'), 2)
+  assert.equal(countCalls('getDishes'), 2)
+  assert.equal(countCalls('getMyStats'), 2)
+})
+
 test('getOrdersInRange: 云函数未部署新动作时退回 getAllOrders 并按区间过滤', async () => {
   reset()
   const api = freshApi()
