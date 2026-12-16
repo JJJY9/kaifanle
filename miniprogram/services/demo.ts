@@ -41,6 +41,7 @@ const ORDERS_KEY = 'kfl_orders_v1'
 const MIN_RATED_DISH_ORDERS = 2
 const TOP_RATED_DISH_LIMIT = 5
 const DISH_STATUS_KEY = 'kfl_dish_status_v1'
+const DISH_STATUSES: Dish['status'][] = ['on', 'soldout', 'off']
 const WISHES_KEY = 'kfl_wishes_v1'
 const BUSINESS_KEY = 'kfl_business_v1'
 const PROFILE_KEY = 'kfl_profile_v1'
@@ -318,10 +319,25 @@ function delay(ms: number = 120): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+function isPlainObject(value: any): value is Record<string, any> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+// 本地存储可能被写坏（null、数组、非法值），逐项清洗，避免演示模式整页加载失败
 function loadOverrides(): Record<string, Dish['status']> {
   try {
     const raw = wx.getStorageSync(DISH_STATUS_KEY)
-    return raw ? JSON.parse(raw) : {}
+    const parsed = raw ? JSON.parse(raw) : {}
+    const clean: Record<string, Dish['status']> = {}
+    if (isPlainObject(parsed)) {
+      Object.keys(parsed).forEach(id => {
+        const status = parsed[id]
+        if (id && DISH_STATUSES.indexOf(status) > -1) {
+          clean[id] = status
+        }
+      })
+    }
+    return clean
   } catch (e) {
     return {}
   }
@@ -373,7 +389,16 @@ function loadWishes(): Wish[] {
     if (raw) {
       const stored = JSON.parse(raw)
       if (Array.isArray(stored)) {
-        wishCache = stored
+        const clean = stored.filter(
+          (wish): wish is Wish =>
+            isPlainObject(wish) &&
+            typeof wish.id === 'string' &&
+            wish.id.length > 0
+        )
+        wishCache = clean
+        if (clean.length !== stored.length) {
+          saveWishes()
+        }
         const seed2 = wishCache.find(
           wish => wish && wish.id === 'wish-seed-2'
         )
@@ -607,7 +632,21 @@ function loadCoupons(): Coupon[] {
     const raw = wx.getStorageSync(COUPONS_KEY)
     if (raw) {
       const stored = JSON.parse(raw)
-      couponCache = Array.isArray(stored) ? stored : []
+      const seen: Record<string, boolean> = {}
+      couponCache = Array.isArray(stored)
+        ? stored.filter((item): item is Coupon => {
+            if (
+              !isPlainObject(item) ||
+              typeof item.id !== 'string' ||
+              !item.id ||
+              seen[item.id]
+            ) {
+              return false
+            }
+            seen[item.id] = true
+            return true
+          })
+        : []
     }
   } catch (e) {
     // 读取失败则使用种子数据
@@ -663,8 +702,18 @@ function loadMenus(): Record<string, DailyMenu> {
   try {
     const raw = wx.getStorageSync(MENUS_KEY)
     if (raw) {
-      menuCache = JSON.parse(raw)
-      return menuCache as Record<string, DailyMenu>
+      const parsed = JSON.parse(raw)
+      if (isPlainObject(parsed)) {
+        const clean: Record<string, DailyMenu> = {}
+        Object.keys(parsed).forEach(key => {
+          const item = parsed[key]
+          if (isPlainObject(item)) {
+            clean[key] = item as DailyMenu
+          }
+        })
+        menuCache = clean
+        return menuCache
+      }
     }
   } catch (e) {
     // 读取失败则使用空菜单
@@ -858,10 +907,16 @@ function loadOrders(): Order[] {
     if (raw) {
       const stored = JSON.parse(raw)
       if (Array.isArray(stored)) {
+        const list = stored.filter(
+          (order): order is Order =>
+            isPlainObject(order) &&
+            typeof order.id === 'string' &&
+            order.id.length > 0
+        )
         // 种子订单是当天的演示数据；隔天打开时换一批新的，避免排队提示等
         // 依赖“今天”的界面在旧数据上表现异常
         const today = dateInputString()
-        const seed1 = stored.find((order: Order) => order.id === 'seed-1')
+        const seed1 = list.find(order => order.id === 'seed-1')
         const seedBroken = Boolean(
           seed1 &&
             (seed1.status !== 'pending' ||
@@ -876,19 +931,19 @@ function loadOrders(): Order[] {
         )
         const staleSeed =
           seedBroken ||
-          !stored.some((order: Order) => order.id === 'seed-3') ||
-          !stored.some((order: Order) => order.id === 'seed-4') ||
-          stored.some(
-            (order: Order) =>
+          !list.some(order => order.id === 'seed-3') ||
+          !list.some(order => order.id === 'seed-4') ||
+          list.some(
+            order =>
               /^seed-/.test(order.id) &&
               dateInputString(new Date(order.createdAt)) !== today
           )
         orderCache = staleSeed
-          ? stored
-              .filter((order: Order) => !/^seed-/.test(order.id))
+          ? list
+              .filter(order => !/^seed-/.test(order.id))
               .concat(seedOrders())
-          : stored
-        if (staleSeed) {
+          : list
+        if (staleSeed || list.length !== stored.length) {
           saveOrders()
         }
         return orderCache
