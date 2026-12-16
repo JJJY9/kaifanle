@@ -1228,21 +1228,51 @@ export async function getOrders(): Promise<Order[]> {
 
 export async function getOrdersPage(
   before?: number,
-  limit = 20
-): Promise<{ orders: Order[]; hasMore: boolean; nextBefore: number }> {
+  limit = 20,
+  beforeId?: string
+): Promise<{
+  orders: Order[]
+  hasMore: boolean
+  nextBefore: number
+  nextBeforeId: string
+}> {
   await delay(80)
-  const size = Math.min(50, Math.max(1, Number(limit) || 20))
+  const size = Math.min(50, Math.max(1, Math.floor(Number(limit) || 20) || 20))
   const cursor = Number(before) || 0
-  const list = loadOrders()
+  const cursorId = beforeId ? String(beforeId) : ''
+  const rows = loadOrders()
     .slice()
-    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
-    .filter(order => !cursor || Number(order.createdAt || 0) < cursor)
-    .slice(0, size)
-    .map(order => ({ ...order }))
+    .sort((a, b) => {
+      const diff = Number(b.createdAt || 0) - Number(a.createdAt || 0)
+      if (diff !== 0) {
+        return diff
+      }
+      const aid = String(a.id || '')
+      const bid = String(b.id || '')
+      return aid === bid ? 0 : aid > bid ? -1 : 1
+    })
+    .filter(order => {
+      if (!cursor) {
+        return true
+      }
+      const ts = Number(order.createdAt || 0)
+      if (ts < cursor) {
+        return true
+      }
+      if (ts > cursor || !cursorId) {
+        return false
+      }
+      return String(order.id || '') < cursorId
+    })
+    .slice(0, size + 1)
+  const hasMore = rows.length > size
+  const list = rows.slice(0, size).map(order => ({ ...order }))
+  const last = list[list.length - 1]
   return {
     orders: list,
-    hasMore: list.length === size,
-    nextBefore: list.length ? Number(list[list.length - 1].createdAt || 0) : 0
+    hasMore,
+    nextBefore: last ? Number(last.createdAt || 0) : 0,
+    nextBeforeId: last ? String(last.id || '') : ''
   }
 }
 

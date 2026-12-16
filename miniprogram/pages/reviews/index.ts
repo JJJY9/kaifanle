@@ -48,8 +48,9 @@ Page({
       const orders: any[] = []
       const seen: Record<string, boolean> = {}
       let before: number | undefined
+      let beforeId: string | undefined
       for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
-        const res = await getOrdersPage(before, 50)
+        const res = await getOrdersPage(before, 50, beforeId)
         if (seq !== this._loadSeq) {
           return
         }
@@ -68,10 +69,16 @@ Page({
           orders.push(order)
         })
         const nextBefore = Number(res && res.nextBefore)
-        if (!res || !res.hasMore || !nextBefore || nextBefore === before) {
+        const nextBeforeId =
+          String((res && res.nextBeforeId) || '') || undefined
+        if (!res || !res.hasMore || !nextBefore) {
+          break
+        }
+        if (nextBefore === before && nextBeforeId === beforeId) {
           break
         }
         before = nextBefore
+        beforeId = nextBeforeId
       }
       const summary = buildReviewList(orders)
       this._loadedOnce = true

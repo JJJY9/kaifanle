@@ -135,6 +135,7 @@ Page({
       return
     }
     const cursor = Number(last.createdAt) || 0
+    const cursorId = String(last.id || '')
     if (cursor <= 0) {
       // 没有可用游标时不请求，避免重复拉第一页陷入死循环
       this.setData({ hasMore: false })
@@ -143,7 +144,7 @@ Page({
     const seq = this._loadSeq
     this.setData({ loadingMore: true })
     try {
-      const page = await getOrdersPage(cursor, 20)
+      const page = await getOrdersPage(cursor, 20, cursorId || undefined)
       if (seq !== this._loadSeq) {
         // 期间整页已刷新，丢弃旧分页结果
         return
@@ -162,7 +163,14 @@ Page({
         })
       const added = merged.length - list.length
       const nextBefore = Number(page && page.nextBefore) || 0
-      const advanced = nextBefore > 0 && nextBefore < cursor
+      const nextId = String((page && page.nextBeforeId) || '')
+      const advanced =
+        nextBefore > 0 &&
+        (nextBefore < cursor ||
+          (nextBefore === cursor &&
+            Boolean(cursorId) &&
+            Boolean(nextId) &&
+            nextId < cursorId))
       const hasMore =
         Boolean(page && page.hasMore) && added > 0 && advanced
       this.applyOrders(merged, hasMore)
@@ -252,7 +260,8 @@ Page({
         `【订单清单】${date} · ${nos.length} 单`,
         nos.map(no => `#${no}`).join('、')
       ].join('\n'),
-      success: () => wx.showToast({ title: '当日订单号已复制', icon: 'none' })
+      success: () => wx.showToast({ title: '当日订单号已复制', icon: 'none' }),
+      fail: () => wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
@@ -265,7 +274,8 @@ Page({
       data: no,
       success: () => {
         wx.showToast({ title: '订单号已复制', icon: 'none' })
-      }
+      },
+      fail: () => wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
@@ -315,7 +325,12 @@ Page({
   },
 
   onTapOrder(e: any) {
-    const id = e.currentTarget.dataset.id
+    const id = String(
+      (e && e.currentTarget && e.currentTarget.dataset.id) || ''
+    )
+    if (!id) {
+      return
+    }
     wx.navigateTo({ url: `/pages/order-detail/index?id=${id}` })
   },
 

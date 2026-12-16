@@ -2772,30 +2772,39 @@ async function getOrders(openid) {
   return res.data.map(withId)
 }
 
-// 订单分页：before 传上一页最后一条的 createdAt
+// 订单分页：按 createdAt 倒序游标；同一毫秒多单时用 beforeId（上一页最后一条 id）做二级游标，避免边界丢单
 async function getOrdersPage(payload, openid) {
-  const limit = Math.min(
-    50,
-    Math.max(1, Number((payload && payload.limit) || 20))
-  )
-  const before = Number((payload && payload.before) || 0)
-  const cond = { _openid: openid }
+  const rawLimit = Math.floor(Number((payload && payload.limit) || 20))
+  const limit = Math.min(50, Math.max(1, isFinite(rawLimit) ? rawLimit : 20))
+  const rawBefore = Number((payload && payload.before) || 0)
+  const before = isFinite(rawBefore) && rawBefore > 0 ? rawBefore : 0
+  const beforeId =
+    payload && payload.beforeId ? String(payload.beforeId).slice(0, 64) : ''
+  let cond = { _openid: openid }
   if (before > 0) {
-    cond.createdAt = _.lt(before)
+    cond = beforeId
+      ? _.or([
+          { _openid: openid, createdAt: _.lt(before) },
+          { _openid: openid, createdAt: before, _id: _.lt(beforeId) }
+        ])
+      : { _openid: openid, createdAt: _.lt(before) }
   }
   const res = await db
     .collection('orders')
     .where(cond)
     .orderBy('createdAt', 'desc')
-    .limit(limit)
+    .orderBy('_id', 'desc')
+    .limit(limit + 1)
     .get()
-  const orders = res.data.map(withId)
+  const rows = res.data || []
+  const hasMore = rows.length > limit
+  const orders = rows.slice(0, limit).map(withId)
+  const last = orders[orders.length - 1]
   return {
     orders,
-    hasMore: (res.data || []).length === limit,
-    nextBefore: orders.length
-      ? Number(orders[orders.length - 1].createdAt || 0)
-      : 0
+    hasMore,
+    nextBefore: last ? Number(last.createdAt || 0) : 0,
+    nextBeforeId: last ? String(last.id || '') : ''
   }
 }
 
@@ -3094,6 +3103,7 @@ async function getActiveOrders(openid) {
   const res = await db
     .collection('orders')
     .where({ status: _.in(['pending', 'accepted', 'cooking', 'ready']) })
+    .orderBy('createdAt', 'desc')
     .limit(50)
     .get()
   return res.data

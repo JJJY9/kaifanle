@@ -63,10 +63,16 @@ const command = {
   },
   inc(value) {
     return { __op: 'inc', value }
+  },
+  or(list) {
+    return { __op: 'or', list }
   }
 }
 
 function matches(doc, cond) {
+  if (cond && cond.__op === 'or') {
+    return (cond.list || []).some(sub => matches(doc, sub))
+  }
   return Object.keys(cond).every(key => {
     const expected = cond[key]
     const actual = doc[key]
@@ -111,7 +117,10 @@ function makeQuery(name, cond, order, limit) {
       return makeQuery(name, nextCond, order, limit)
     },
     orderBy(field, dir) {
-      return makeQuery(name, cond, { field, dir }, limit)
+      const orders = (Array.isArray(order) ? order : []).concat([
+        { field, dir }
+      ])
+      return makeQuery(name, cond, orders, limit)
     },
     limit(n) {
       return makeQuery(name, cond, order, n)
@@ -125,12 +134,17 @@ function makeQuery(name, cond, order, limit) {
       let docs = Array.from(ensure(name).values())
         .filter(doc => matches(doc, cond))
         .map(clone)
-      if (order) {
+      if (order && order.length) {
         docs.sort((a, b) => {
-          const av = a[order.field]
-          const bv = b[order.field]
-          if (av === bv) return 0
-          return (av > bv ? 1 : -1) * (order.dir === 'desc' ? -1 : 1)
+          for (const item of order) {
+            const av = a[item.field]
+            const bv = b[item.field]
+            if (av === bv) {
+              continue
+            }
+            return (av > bv ? 1 : -1) * (item.dir === 'desc' ? -1 : 1)
+          }
+          return 0
         })
       }
       if (typeof limit === 'number') {
@@ -932,6 +946,86 @@ async function run() {
   assert.strictEqual(res.ok, true)
   assert.strictEqual(res.data.orders.length, 0)
   assert.strictEqual(res.data.hasMore, false)
+
+  // 订单分页：同一毫秒多单跨页不丢单（before + beforeId 二级游标），hasMore 精确、非法 limit 兜底
+  const tieBase = 1700000000000
+  ;['e', 'd', 'c', 'b', 'a'].forEach(suffix => {
+    const id = `pg-tie-${suffix}`
+    ensure('orders').set(id, {
+      _openid: 'page-openid',
+      _id: id,
+      no: id,
+      items: [],
+      amount: 1,
+      meal: 'lunch',
+      status: 'completed',
+      createdAt: tieBase,
+      timeline: []
+    })
+  })
+  ensure('orders').set('pg-tie-old', {
+    _openid: 'page-openid',
+    _id: 'pg-tie-old',
+    no: 'pg-tie-old',
+    items: [],
+    amount: 1,
+    meal: 'lunch',
+    status: 'completed',
+    createdAt: tieBase - 1000,
+    timeline: []
+  })
+  const pagedIds = []
+  let pagedCursor = { before: undefined, beforeId: undefined }
+  let pagedMore = true
+  let pagedPages = 0
+  while (pagedMore && pagedPages < 10) {
+    res = await call(
+      'getOrdersPage',
+      {
+        limit: 2,
+        before: pagedCursor.before,
+        beforeId: pagedCursor.beforeId
+      },
+      'page-openid'
+    )
+    assert.strictEqual(res.ok, true)
+    res.data.orders.forEach(o => pagedIds.push(o.id))
+    pagedMore = res.data.hasMore
+    pagedCursor = {
+      before: res.data.nextBefore,
+      beforeId: res.data.nextBeforeId
+    }
+    pagedPages++
+  }
+  assert.deepStrictEqual(pagedIds, [
+    'pg-tie-e',
+    'pg-tie-d',
+    'pg-tie-c',
+    'pg-tie-b',
+    'pg-tie-a',
+    'pg-tie-old'
+  ])
+  assert.strictEqual(pagedMore, false)
+  // 剩余条数刚好等于页大小时不虚报 hasMore
+  res = await call(
+    'getOrdersPage',
+    { limit: 3, before: tieBase, beforeId: 'pg-tie-c' },
+    'page-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(
+    res.data.orders.map(o => o.id),
+    ['pg-tie-b', 'pg-tie-a', 'pg-tie-old']
+  )
+  assert.strictEqual(res.data.hasMore, false)
+  // 非法 limit（NaN）不再让查询返回空页，按默认 20 兜底
+  res = await call('getOrdersPage', { limit: 'abc' }, 'page-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.orders.length, 6)
+  assert.strictEqual(res.data.hasMore, false)
+  ;['pg-tie-e', 'pg-tie-d', 'pg-tie-c', 'pg-tie-b', 'pg-tie-a', 'pg-tie-old'].forEach(
+    id => ensure('orders').delete(id)
+  )
 
   res = await call('getLastOrder', {}, 'girl-openid')
   assert.strictEqual(res.ok, true)

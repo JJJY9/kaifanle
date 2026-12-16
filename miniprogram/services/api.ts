@@ -325,15 +325,23 @@ export async function getOrders(): Promise<Order[]> {
 
 export async function getOrdersPage(
   before?: number,
-  limit = 20
-): Promise<{ orders: Order[]; hasMore: boolean; nextBefore: number }> {
+  limit = 20,
+  beforeId?: string
+): Promise<{
+  orders: Order[]
+  hasMore: boolean
+  nextBefore: number
+  nextBeforeId?: string
+}> {
   if (USE_CLOUD) {
-    return callApi<{ orders: Order[]; hasMore: boolean; nextBefore: number }>(
-      'getOrdersPage',
-      { before, limit }
-    )
+    return callApi<{
+      orders: Order[]
+      hasMore: boolean
+      nextBefore: number
+      nextBeforeId?: string
+    }>('getOrdersPage', { before, limit, beforeId })
   }
-  return demo.getOrdersPage(before, limit)
+  return demo.getOrdersPage(before, limit, beforeId)
 }
 
 export async function getLastOrder(): Promise<Order | null> {
