@@ -91,10 +91,10 @@
           >{{usingId === item.id ? '处理中…' : '用掉'}}</view>
           <view
             wx:if="{{isAdmin}}"
-            class="cbtn danger"
+            class="cbtn danger {{deletingId === item.id ? 'busy' : ''}}"
             data-id="{{item.id}}"
             bindtap="onDelete"
-          >删除</view>
+          >{{deletingId === item.id ? '删除中…' : '删除'}}</view>
         </view>
       </view>
     </view>

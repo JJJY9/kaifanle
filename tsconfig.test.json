@@ -33,6 +33,7 @@
     "miniprogram/utils/dish-edit-view.ts",
     "miniprogram/utils/recipe-list-view.ts",
     "miniprogram/utils/template-view.ts",
+    "miniprogram/utils/coupon-view.ts",
     "miniprogram/utils/dish-templates.ts",
     "miniprogram/utils/dish-bank.ts",
     "miniprogram/utils/dish-art-map.ts",

@@ -7,13 +7,9 @@ import {
   releaseCoupon,
   useCoupon
 } from '../../services/api'
-import { formatDate } from '../../utils/format'
+import { buildCouponView } from '../../utils/coupon-view'
 
-// 按北京时间取日期，判断券是不是「今天」到期
-function chinaDateKey(value: number): string {
-  const d = new Date(Number(value) + 8 * 60 * 60 * 1000)
-  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`
-}
+type BusyKey = 'usingId' | 'releasingId' | 'deletingId'
 
 Page({
   data: {
@@ -40,97 +36,44 @@ Page({
   },
 
   _loadSeq: 0,
+  _loadedOnce: false,
 
   onShow() {
-    this.load()
+    this.load(this._loadedOnce)
   },
 
-  async load() {
+  async load(silent = false) {
+    const isSilent = Boolean(silent)
     const seq = ++this._loadSeq
-    this.setData({ loading: true, loadFailed: false })
+    if (!isSilent) {
+      this.setData({ loading: true, loadFailed: false })
+    }
     try {
       const [me, coupons] = await Promise.all([getMe(), getCoupons()])
       if (seq !== this._loadSeq) {
         return
       }
-      const now = Date.now()
-      const soonMs = 3 * 24 * 60 * 60 * 1000
-      const view = coupons.map(coupon => {
-        const mine = Boolean(coupon.owner && coupon.owner === me.openid)
-        // 已用掉的券过了有效期仍然算「已用掉」，不能改判成「已过期」
-        const expired = Boolean(
-          coupon.status === 'unused' &&
-            coupon.expiresAt &&
-            Number(coupon.expiresAt) < now
-        )
-        const expiringSoon = Boolean(
-          mine &&
-            !expired &&
-            coupon.status === 'unused' &&
-            coupon.expiresAt &&
-            Number(coupon.expiresAt) - now <= soonMs
-        )
-        const expiringToday = Boolean(
-          expiringSoon &&
-            chinaDateKey(Number(coupon.expiresAt)) === chinaDateKey(now)
-        )
-        return {
-          ...coupon,
-          expired,
-          expiringSoon,
-          expiringText: expiringSoon
-            ? expiringToday
-              ? '今天到期'
-              : `还剩 ${Math.max(
-                  1,
-                  Math.ceil(
-                    (Number(coupon.expiresAt) - now) / (24 * 60 * 60 * 1000)
-                  )
-                )} 天`
-            : '',
-          statusText: expired
-            ? '已过期'
-            : coupon.status === 'used'
-            ? '已用掉'
-            : coupon.owner
-            ? mine
-              ? '我的'
-              : '已领取'
-            : '待领取',
-          canClaim:
-            !expired && !coupon.owner && coupon.status === 'unused',
-          canUse: !expired && mine && coupon.status === 'unused',
-          dateText: formatDate(coupon.createdAt),
-          expiryText: coupon.expiresAt
-            ? `${formatDate(coupon.expiresAt)} 到期`
-            : ''
-        }
-      })
-      const rank = (item: any) => {
-        if (item.expiringSoon) {
-          return 0
-        }
-        if (item.canClaim || item.canUse) {
-          return 1
-        }
-        return item.expired ? 3 : 2
-      }
-      view.sort(
-        (a, b) =>
-          rank(a) - rank(b) ||
-          Number(a.expiresAt || Number.MAX_SAFE_INTEGER) -
-            Number(b.expiresAt || Number.MAX_SAFE_INTEGER)
-      )
+      const openid = String((me && me.openid) || '')
+      const view = buildCouponView(coupons, openid, Date.now())
+      this._loadedOnce = true
       this.setData({
-        coupons: view,
-        expiringCount: view.filter(item => item.expiringSoon).length,
-        isAdmin: me.isAdmin,
-        openid: me.openid,
+        coupons: view.coupons,
+        expiringCount: view.expiringCount,
+        isAdmin: Boolean(me && me.isAdmin),
+        openid,
         loading: false,
         loadFailed: false
       })
     } catch (e: any) {
       if (seq !== this._loadSeq) {
+        return
+      }
+      if (isSilent) {
+        // 静默刷新失败保留已有列表，只轻提示，不把页面切成错误态
+        wx.showToast({
+          title: String((e && e.message) || '加载失败').slice(0, 40),
+          icon: 'none'
+        })
         return
       }
       this.setData({ loading: false, loadFailed: true })
@@ -142,7 +85,7 @@ Page({
   },
 
   onRetryLoad() {
-    this.load()
+    this.load(false)
   },
 
   onTitle(e: any) {
@@ -159,6 +102,15 @@ Page({
 
   onNote(e: any) {
     this.setData({ newNote: e.detail.value })
+  },
+
+  onBusy(): boolean {
+    return Boolean(
+      this.data.claimingId ||
+        this.data.usingId ||
+        this.data.releasingId ||
+        this.data.deletingId
+    )
   },
 
   async onCreate() {
@@ -179,7 +131,7 @@ Page({
       })
       this.setData({ newTitle: '', newNote: '' })
       wx.showToast({ title: '发好啦', icon: 'none' })
-      this.load()
+      await this.load(true)
     } catch (e: any) {
       wx.showToast({
         title: String((e && e.message) || '发券失败').slice(0, 40),
@@ -191,15 +143,18 @@ Page({
   },
 
   async onClaim(e: any) {
-    if (this.data.claimingId) {
+    if (this.onBusy()) {
       return
     }
-    const id = e.currentTarget.dataset.id
+    const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+    if (!id) {
+      return
+    }
     this.setData({ claimingId: id })
     try {
       await claimCoupon(id)
       wx.showToast({ title: '收下了', icon: 'none' })
-      this.load()
+      await this.load(true)
     } catch (err: any) {
       wx.showToast({
         title: String((err && err.message) || '领取失败').slice(0, 40),
@@ -210,90 +165,100 @@ Page({
     }
   },
 
-  async onUse(e: any) {
-    if (this.data.usingId) {
+  // 二次确认类操作：确认框弹出前就占住全局忙锁，避免连点弹两次框、
+  // 或确认期间又点同一张券的「用掉/退回/删除」互相抢跑
+  async confirmedAction(
+    e: any,
+    busyKey: BusyKey,
+    modal: {
+      title: string
+      content: string
+      confirmText: string
+      cancelText: string
+    },
+    run: (id: string) => Promise<any>,
+    successText: string,
+    failText: string
+  ) {
+    if (this.onBusy()) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '用掉这张券？',
-      content: '用完就没有啦，确定现在用吗？',
-      confirmText: '用掉',
-      cancelText: '再留着'
-    })
-    if (!res.confirm) {
+    const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+    if (!id) {
       return
     }
-    this.setData({ usingId: id })
+    this.setData({ [busyKey]: id } as any)
+    let confirmed = false
     try {
-      await useCoupon(id)
-      wx.showToast({ title: '已用掉', icon: 'none' })
-      this.load()
+      const res: any = await wx.showModal(modal)
+      confirmed = Boolean(res && res.confirm)
+    } catch (err) {
+      this.setData({ [busyKey]: '' } as any)
+      return
+    }
+    if (!confirmed) {
+      this.setData({ [busyKey]: '' } as any)
+      return
+    }
+    try {
+      await run(id)
+      wx.showToast({ title: successText, icon: 'none' })
+      await this.load(true)
     } catch (err: any) {
       wx.showToast({
-        title: String((err && err.message) || '操作失败').slice(0, 40),
+        title: String((err && err.message) || failText).slice(0, 40),
         icon: 'none'
       })
     } finally {
-      this.setData({ usingId: '' })
+      this.setData({ [busyKey]: '' } as any)
     }
   },
 
-  async onRelease(e: any) {
-    if (this.data.releasingId) {
-      return
-    }
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '退回这张券？',
-      content: '退回券池后别人可以领，确定吗？',
-      confirmText: '退回',
-      cancelText: '再留着'
-    })
-    if (!res.confirm) {
-      return
-    }
-    this.setData({ releasingId: id })
-    try {
-      await releaseCoupon(id)
-      wx.showToast({ title: '已退回券池', icon: 'none' })
-      this.load()
-    } catch (err: any) {
-      wx.showToast({
-        title: String((err && err.message) || '操作失败').slice(0, 40),
-        icon: 'none'
-      })
-    } finally {
-      this.setData({ releasingId: '' })
-    }
+  onUse(e: any) {
+    return this.confirmedAction(
+      e,
+      'usingId',
+      {
+        title: '用掉这张券？',
+        content: '用完就没有啦，确定现在用吗？',
+        confirmText: '用掉',
+        cancelText: '再留着'
+      },
+      id => useCoupon(id),
+      '已用掉',
+      '操作失败'
+    )
   },
 
-  async onDelete(e: any) {
-    if (this.data.deletingId) {
-      return
-    }
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '删除这张券？',
-      content: '删除后不可恢复。',
-      confirmText: '删除',
-      cancelText: '再想想'
-    })
-    if (!res.confirm) {
-      return
-    }
-    this.setData({ deletingId: id })
-    try {
-      await deleteCoupon(id)
-      wx.showToast({ title: '已删除', icon: 'none' })
-      this.load()
-    } catch (err: any) {
-      wx.showToast({
-        title: String((err && err.message) || '删除失败').slice(0, 40),
-        icon: 'none'
-      })
-    } finally {
-      this.setData({ deletingId: '' })
-    }
+  onRelease(e: any) {
+    return this.confirmedAction(
+      e,
+      'releasingId',
+      {
+        title: '退回这张券？',
+        content: '退回券池后别人可以领，确定吗？',
+        confirmText: '退回',
+        cancelText: '再留着'
+      },
+      id => releaseCoupon(id),
+      '已退回券池',
+      '操作失败'
+    )
+  },
+
+  onDelete(e: any) {
+    return this.confirmedAction(
+      e,
+      'deletingId',
+      {
+        title: '删除这张券？',
+        content: '删除后不可恢复。',
+        confirmText: '删除',
+        cancelText: '再想想'
+      },
+      id => deleteCoupon(id),
+      '已删除',
+      '删除失败'
+    )
   }
 })
