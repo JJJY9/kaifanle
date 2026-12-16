@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildFootprintAchievements,
   effectiveOrderDate,
+  FOOTPRINT_POSTER,
+  normalizeOrderCount,
   summarizeFootprint
 } from '../miniprogram/utils/footprint'
 
@@ -172,4 +175,126 @@ test('无 scheduledDate 的老订单按下单时间归月', () => {
   assert.equal(sum.monthOrders, 1)
   assert.equal(sum.favorite, '豆浆')
   assert.equal(sum.monthSpend, 12)
+})
+
+test('非法日历日期不参与归月与连吃：回退下单时间，都非法则不计', () => {
+  const ts = new Date(2026, 11, 15, 8, 0).getTime()
+  assert.equal(effectiveOrderDate({ scheduledDate: '2026-02-31' }), '')
+  assert.equal(effectiveOrderDate({ scheduledDate: '2026-12-01' }), '2026-12-01')
+  assert.equal(effectiveOrderDate({ scheduledDate: '2026-13-01' }), '')
+  assert.equal(effectiveOrderDate({ scheduledDate: '2026-99-99' }), '')
+  // 2 月 31 日这类被 Date 翻滚的日期不能污染当天归月，能回退到 createdAt
+  assert.equal(
+    effectiveOrderDate({ scheduledDate: '2026-02-31', createdAt: ts }),
+    '2026-12-15'
+  )
+  const sum = summarizeFootprint(
+    [
+      { status: 'completed', scheduledDate: '2026-02-31', amount: 10 },
+      { status: 'completed', scheduledDate: '2026-12-14', amount: 10 },
+      { status: 'completed', scheduledDate: '2026-12-12', amount: 10 },
+      { status: 'completed', scheduledDate: '2026-02-31', createdAt: ts, amount: 10 }
+    ],
+    NOW,
+    0
+  )
+  // 12-14、12-12 与回退到 12-15 的那单计入本月；另一条无法解析的坏日期被忽略
+  assert.equal(sum.monthOrders, 3)
+  assert.equal(sum.monthSpend, 30)
+  // 12-12 与 12-14~12-15 两段，最长连吃 2 天
+  assert.equal(sum.streakDays, 2)
+})
+
+test('负数量/负价格不进榜单与进度条，barPercent 相对榜首计算', () => {
+  const sum = summarizeFootprint(
+    [
+      {
+        status: 'completed',
+        scheduledDate: '2026-12-14',
+        amount: 50,
+        items: [
+          { name: '招牌饭', qty: 4, price: 10 },
+          { name: '小菜', qty: 2, price: 5 },
+          { name: '脏数据', qty: -3, price: 10 },
+          { name: '脏价格', qty: 1, price: -8 }
+        ]
+      }
+    ],
+    NOW,
+    0
+  )
+  assert.equal(sum.topDishes[0].barPercent, 100)
+  assert.equal(sum.topDishes[1].barPercent, 50)
+  const dirtyQty = sum.topDishes.find(dish => dish.name === '脏数据')
+  const dirtyPrice = sum.topDishes.find(dish => dish.name === '脏价格')
+  assert.ok(dirtyQty && dirtyQty.qty === 0 && dirtyQty.amount === 0 && dirtyQty.barPercent === 0)
+  assert.ok(dirtyPrice && dirtyPrice.qty === 1 && dirtyPrice.amount === 0 && dirtyPrice.barPercent === 25)
+  const empty = summarizeFootprint([], NOW, 0)
+  assert.equal(empty.topDishes.length, 0)
+})
+
+test('成就列表：总数非数值回落 0，最常点哨兵文案不算解锁', () => {
+  const summary = summarizeFootprint(ORDERS, NOW, 0)
+  const list = buildFootprintAchievements({
+    totalOrders: 'abc',
+    summary,
+    statsFavorite: '还没点过'
+  })
+  assert.equal(list.length, 7)
+  assert.deepEqual(
+    list.map(item => item.key),
+    ['first', 'regular', 'month', 'streak', 'rater', 'king', 'favorite']
+  )
+  assert.equal(list[0].progress, '0/1')
+  assert.equal(list[0].earned, false)
+  assert.equal(list[1].progress, '0/10')
+  assert.equal(list[2].earned, false)
+  assert.equal(list[3].earned, false)
+  assert.equal(list[4].progress, '1/1')
+  assert.equal(list[4].earned, true)
+  assert.equal(list[6].progress, '0/1')
+  assert.equal(list[6].earned, false)
+  // 空白哨兵同样不算；真实菜名才算
+  const blank = buildFootprintAchievements({
+    totalOrders: 12,
+    summary: { currentOrders: 10, currentStreakDays: 3, currentRatedCount: 1 },
+    statsFavorite: '  '
+  })
+  assert.equal(blank[0].earned, true)
+  assert.equal(blank[1].progress, '10/10')
+  assert.equal(blank[1].earned, true)
+  assert.equal(blank[2].earned, true)
+  assert.equal(blank[3].earned, true)
+  assert.equal(blank[5].progress, '10/10')
+  assert.equal(blank[5].earned, true)
+  assert.equal(blank[6].earned, false)
+  const real = buildFootprintAchievements({
+    totalOrders: 2.9,
+    summary: null as any,
+    statsFavorite: '红烧肉'
+  })
+  assert.equal(real[0].progress, '1/1')
+  assert.equal(real[1].progress, '2/10')
+  assert.equal(real[6].earned, true)
+  assert.equal(normalizeOrderCount('7'), 7)
+  assert.equal(normalizeOrderCount(-3), 0)
+  assert.equal(normalizeOrderCount(NaN), 0)
+  assert.equal(normalizeOrderCount(Infinity), 0)
+})
+
+test('足迹海报版面：三行 C 位菜不压落款，落款不越过内边框', () => {
+  const L = FOOTPRINT_POSTER
+  // 字高按 ±字号/2 估算
+  const labelBottom = L.rowLabelY + 12
+  const firstRowTop = L.rowStartY - L.rowFontSize / 2
+  assert.ok(labelBottom < firstRowTop, `C 位菜标题底 ${labelBottom} 压到第一行 ${firstRowTop}`)
+  const lastRowBottom =
+    L.rowStartY + (L.maxRows - 1) * L.rowGap + L.rowFontSize / 2
+  const footerTop = L.height - L.footerOffsetY - L.footerFontSize / 2
+  const footerBottom = L.height - L.footerOffsetY + L.footerFontSize / 2
+  assert.ok(lastRowBottom < footerTop, `最后一行菜底 ${lastRowBottom} 压到落款顶 ${footerTop}`)
+  const innerBorderBottom = L.height - L.border - L.borderWidth / 2
+  assert.ok(footerBottom < innerBorderBottom, `落款底 ${footerBottom} 越过内边框 ${innerBorderBottom}`)
+  // 行文字在内容宽度内：x∈[48, 600-48]
+  assert.ok(L.padding * 2 < L.width)
 })

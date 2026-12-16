@@ -7363,7 +7363,11 @@ function chinaDate(offset) {
     Number(data.monthOrders) >= 1 &&
       (data.topDishes || []).length >= 1 &&
       Boolean(data.monthText) &&
-      Number(data.streakDays) === 1,
+      Number(data.streakDays) === 1 &&
+      (data.topDishes || []).every(
+        dish => Number(dish.barPercent) >= 0 && Number(dish.barPercent) <= 100
+      ) &&
+      Number(data.topDishes[0].barPercent) === 100,
     `${data.monthText} · ${data.monthOrders} 单 · 连吃 ${data.streakDays} 天`
   )
   const footprintShare = await invoke(

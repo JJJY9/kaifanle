@@ -1,6 +1,11 @@
 import { getMyStats, getOrdersPage } from '../../services/api'
 import { fitTextByWidth } from '../../utils/canvas-text'
-import { summarizeFootprint } from '../../utils/footprint'
+import {
+  buildFootprintAchievements,
+  FOOTPRINT_POSTER,
+  normalizeOrderCount,
+  summarizeFootprint
+} from '../../utils/footprint'
 import type { FootprintDish } from '../../utils/footprint'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { getPixelRatio } from '../../utils/system'
@@ -34,20 +39,35 @@ Page({
   },
 
   _loadSeq: 0,
+  // 最近一次成功加载的月份：切换月份/静默刷新失败时把 chip 退回这里
+  _loadedOffset: 0,
 
   onShow() {
-    this.load()
+    this.load({ silent: true })
   },
 
   onPullDownRefresh() {
-    this.load().then(() => wx.stopPullDownRefresh())
+    this.load({ silent: true }).then(() => wx.stopPullDownRefresh())
   },
 
-  async load() {
+  async load(options?: { silent?: boolean; offset?: number }) {
     const seq = ++this._loadSeq
-    this.setData(
-      this.data.monthText ? { error: '' } : { loading: true, error: '' }
-    )
+    const hasData = Boolean(this.data.monthText)
+    // 已有数据时的刷新失败不清空统计，只 toast 提示
+    const silent = Boolean(options && options.silent && hasData)
+    const offset =
+      options && options.offset !== undefined
+        ? Number(options.offset) === 1
+          ? 1
+          : 0
+        : Number(this.data.monthOffset) === 1
+          ? 1
+          : 0
+    if (!silent) {
+      this.setData(
+        hasData ? { error: '' } : { loading: true, error: '' }
+      )
+    }
     try {
       const statsPromise = getMyStats()
       // 分页提前返回或失败时，避免 stats 请求的拒绝变成未处理异常
@@ -84,76 +104,18 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
-      const summary = summarizeFootprint(
-        orders,
-        new Date(),
-        Number(this.data.monthOffset) === 1 ? 1 : 0
-      )
-      const totalOrders = Number((stats && stats.total) || 0)
-      const statsFavorite = stats && stats.favorite ? String(stats.favorite) : ''
-      const hasStatsFavorite =
-        Boolean(statsFavorite) && statsFavorite !== '还没点过'
-      const achievements = [
-        {
-          key: 'first',
-          icon: '🍚',
-          label: '第一顿干饭',
-          desc: '累计 1 单',
-          progress: `${Math.min(totalOrders, 1)}/1`,
-          earned: totalOrders >= 1
-        },
-        {
-          key: 'regular',
-          icon: '🥢',
-          label: '干饭常客',
-          desc: '累计 10 单',
-          progress: `${Math.min(totalOrders, 10)}/10`,
-          earned: totalOrders >= 10
-        },
-        {
-          key: 'month',
-          icon: '📅',
-          label: '当月常客',
-          desc: '当月 3 单',
-          progress: `${Math.min(summary.currentOrders, 3)}/3`,
-          earned: summary.currentOrders >= 3
-        },
-        {
-          key: 'streak',
-          icon: '🔥',
-          label: '连吃三天',
-          desc: '连吃 3 天',
-          progress: `${Math.min(summary.currentStreakDays, 3)}/3`,
-          earned: summary.currentStreakDays >= 3
-        },
-        {
-          key: 'rater',
-          icon: '⭐',
-          label: '爱夸厨子',
-          desc: '评价 1 次',
-          progress: `${Math.min(summary.currentRatedCount, 1)}/1`,
-          earned: summary.currentRatedCount >= 1
-        },
-        {
-          key: 'king',
-          icon: '👑',
-          label: '当月干饭王',
-          desc: '当月 10 单',
-          progress: `${Math.min(summary.currentOrders, 10)}/10`,
-          earned: summary.currentOrders >= 10
-        },
-        {
-          key: 'favorite',
-          icon: '💗',
-          label: '有偏爱',
-          desc: '点出最常吃',
-          progress: hasStatsFavorite ? '1/1' : '0/1',
-          earned: hasStatsFavorite
-        }
-      ]
+      const summary = summarizeFootprint(orders, new Date(), offset)
+      const totalOrders = normalizeOrderCount(stats && (stats as any).total)
+      const achievements = buildFootprintAchievements({
+        totalOrders,
+        summary,
+        statsFavorite: stats && (stats as any).favorite
+      })
       const achievementDone = achievements.filter(item => item.earned).length
+      this._loadedOffset = summary.monthOffset
       this.setData({
         loading: false,
+        error: '',
         posterPath: '',
         monthOffset: summary.monthOffset,
         monthText: summary.monthText,
@@ -173,9 +135,19 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
+      const message = String((e && e.message) || '足迹加载失败').slice(0, 60)
+      // 失败时把高亮的 chip 退回当前展示的月份（首次加载失败时即默认本月）
+      const loadedOffset = this._loadedOffset === 1 ? 1 : 0
+      if (silent) {
+        // 返回页面/下拉刷新/切月份失败：保留已加载足迹，只提示错误
+        this.setData({ monthOffset: loadedOffset })
+        wx.showToast({ title: message, icon: 'none' })
+        return
+      }
       this.setData({
         loading: false,
-        error: String((e && e.message) || '足迹加载失败').slice(0, 60)
+        monthOffset: loadedOffset,
+        error: message
       })
     }
   },
@@ -185,11 +157,17 @@ Page({
   },
 
   onSelectMonth(e: any) {
-    const offset = Number(e.currentTarget.dataset.offset) === 1 ? 1 : 0
+    const raw =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.offset
+        : 0
+    const offset = Number(raw) === 1 ? 1 : 0
     if (offset === Number(this.data.monthOffset || 0)) {
       return
     }
-    this.setData({ monthOffset: offset }, () => this.load())
+    this.setData({ monthOffset: offset }, () =>
+      this.load({ silent: true, offset })
+    )
   },
 
   async onSharePoster() {
@@ -219,8 +197,9 @@ Page({
         return
       }
       const dpr = getPixelRatio()
-      const width = 600
-      const height = 800
+      const poster = FOOTPRINT_POSTER
+      const width = poster.width
+      const height = poster.height
       canvas.width = width * dpr
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
@@ -232,11 +211,16 @@ Page({
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
       ctx.strokeStyle = '#111111'
-      ctx.lineWidth = 8
-      ctx.strokeRect(24, 24, width - 48, height - 48)
+      ctx.lineWidth = poster.borderWidth
+      ctx.strokeRect(
+        poster.border,
+        poster.border,
+        width - poster.border * 2,
+        height - poster.border * 2
+      )
 
       ctx.fillStyle = '#FF5C8A'
-      ctx.fillRect(24, 24, width - 48, 130)
+      ctx.fillRect(poster.border, poster.border, width - poster.border * 2, 130)
       ctx.fillStyle = '#FFFFFF'
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
@@ -271,30 +255,34 @@ Page({
         )
       }
 
-      const top = (this.data.topDishes || []).slice(0, 3)
+      const top = (this.data.topDishes || []).slice(0, poster.maxRows)
       ctx.fillStyle = '#5C5C5C'
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText(`${monthLabel} C 位菜`, 48, 590)
+      ctx.fillText(`${monthLabel} C 位菜`, poster.padding, poster.rowLabelY)
       ctx.fillStyle = '#111111'
-      ctx.font = 'bold 26px "PingFang SC", sans-serif'
+      ctx.font = `bold ${poster.rowFontSize}px "PingFang SC", sans-serif`
       top.forEach((dish, index) => {
         ctx.fillText(
           fitTextByWidth(
             `${index + 1}. ${dish.name} ×${dish.qty}`,
-            width - 96,
+            width - poster.padding * 2,
             measure
           ),
-          48,
-          635 + index * 40
+          poster.padding,
+          poster.rowStartY + index * poster.rowGap
         )
       })
 
       ctx.fillStyle = '#5C5C5C'
-      ctx.font = '22px "PingFang SC", sans-serif'
+      ctx.font = `${poster.footerFontSize}px "PingFang SC", sans-serif`
       ctx.textAlign = 'left'
-      ctx.fillText('她点单，你掌勺', 48, height - 70)
+      ctx.fillText(
+        '她点单，你掌勺',
+        poster.padding,
+        height - poster.footerOffsetY
+      )
       ctx.textAlign = 'right'
-      ctx.fillText('开饭咯', width - 48, height - 70)
+      ctx.fillText('开饭咯', width - poster.padding, height - poster.footerOffsetY)
 
       const path: string = await new Promise((resolve, reject) => {
         wx.canvasToTempFilePath({

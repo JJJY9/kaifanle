@@ -87,7 +87,7 @@
       <view class="dish-bar-wrap">
         <view
           class="dish-bar"
-          style="width: {{topDishes[0].qty ? (item.qty / topDishes[0].qty * 100) : 0}}%;"
+          style="width: {{item.barPercent}}%;"
         ></view>
       </view>
     </view>
