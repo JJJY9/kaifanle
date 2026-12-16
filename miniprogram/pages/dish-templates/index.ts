@@ -1,20 +1,25 @@
-import type { DishInput } from '../../services/types'
 import { getCategories, getDishes, saveDish } from '../../services/api'
 import { DISH_TEMPLATES } from '../../utils/dish-templates'
 import { DISH_BANK } from '../../utils/dish-bank'
+import {
+  TEMPLATE_SEARCH_KEYWORD_MAX,
+  buildTemplateSummary,
+  buildTemplateView,
+  filterTemplateItems,
+  parseTemplateSearchHistory,
+  pushTemplateSearchHistory,
+  removeTemplateSearchHistory,
+  templateToDishInput
+} from '../../utils/template-view'
+import type { TemplateItem } from '../../utils/template-view'
 
 const ALL_TEMPLATES = DISH_TEMPLATES.concat(DISH_BANK)
 const CATEGORY_KEY = 'templateCategoryFilter'
 const SEARCH_HISTORY_KEY = 'kfl_template_search_history_v1'
-const SEARCH_HISTORY_MAX = 6
 
 function readSearchHistory(): string[] {
   try {
-    const raw = wx.getStorageSync(SEARCH_HISTORY_KEY)
-    const list = raw ? JSON.parse(raw) : []
-    return Array.isArray(list)
-      ? list.filter(item => typeof item === 'string').slice(0, SEARCH_HISTORY_MAX)
-      : []
+    return parseTemplateSearchHistory(wx.getStorageSync(SEARCH_HISTORY_KEY))
   } catch (e) {
     return []
   }
@@ -28,16 +33,28 @@ function writeSearchHistory(list: string[]) {
   }
 }
 
-const MEAL_NAMES: Record<string, string> = {
-  breakfast: '早',
-  lunch: '午',
-  dinner: '晚'
+function readSavedCategory(): string {
+  try {
+    return String(wx.getStorageSync(CATEGORY_KEY) || 'all')
+  } catch (e) {
+    return 'all'
+  }
+}
+
+function writeSavedCategory(id: string) {
+  try {
+    wx.setStorageSync(CATEGORY_KEY, id)
+  } catch (e) {
+    // 记忆写回失败不影响本次筛选
+  }
 }
 
 Page({
+  _loadSeq: 0,
+
   data: {
-    templates: [] as any[],
-    displayTemplates: [] as any[],
+    templates: [] as TemplateItem[],
+    displayTemplates: [] as TemplateItem[],
     filterCategories: [] as any[],
     activeCategory: 'all',
     onlyMissing: false,
@@ -45,12 +62,12 @@ Page({
     searchHistory: readSearchHistory(),
     totalCount: ALL_TEMPLATES.length,
     missingCount: 0,
+    blockedCount: 0,
     summaryText: '',
     addingText: '',
     loading: true,
     loadFailed: false,
     adding: false,
-    addingName: '',
     lastErrorText: ''
   },
 
@@ -64,75 +81,41 @@ Page({
   },
 
   async load() {
+    const seq = ++this._loadSeq
     try {
       const [categories, dishes] = await Promise.all([
         getCategories(),
         getDishes()
       ])
-      const categoryMap: Record<string, string> = {}
-      const usedCategories: any[] = []
-      categories.forEach(category => {
-        categoryMap[category.id] = category.name
-      })
-      const templateCategoryIds: Record<string, boolean> = {}
-      ALL_TEMPLATES.forEach(template => {
-        templateCategoryIds[template.categoryId] = true
-      })
-      categories.forEach(category => {
-        if (templateCategoryIds[category.id]) {
-          usedCategories.push({ id: category.id, name: category.name })
-        }
-      })
-      const existing: Record<string, boolean> = {}
-      ;(dishes || []).forEach(dish => {
-        existing[String(dish.name || '').trim()] = true
-      })
-      const templates = ALL_TEMPLATES.map((template, index) => ({
-        ...template,
-        index,
-        categoryName: categoryMap[template.categoryId] || '',
-        mealsText: template.meals
-          .map(meal => MEAL_NAMES[meal] || meal)
-          .join('/'),
-        exists: Boolean(existing[template.name.trim()])
-      }))
-      const missingCount = templates.filter(item => !item.exists).length
-      const filterCategories = [{ id: 'all', name: '全部' }].concat(
-        usedCategories
-      )
-      let savedCategory = 'all'
-      try {
-        savedCategory = String(wx.getStorageSync(CATEGORY_KEY) || 'all')
-      } catch (e) {
-        savedCategory = 'all'
+      if (seq !== this._loadSeq) {
+        return
       }
-      const activeCategory = filterCategories.some(
-        category => category.id === savedCategory
+      const view = buildTemplateView(
+        ALL_TEMPLATES,
+        categories,
+        dishes,
+        readSavedCategory()
       )
-        ? savedCategory
-        : 'all'
-      if (activeCategory !== savedCategory) {
-        try {
-          wx.setStorageSync(CATEGORY_KEY, activeCategory)
-        } catch (e) {
-          // 记忆写回失败不影响本次筛选
-        }
+      if (view.categoryCorrected) {
+        writeSavedCategory(view.activeCategory)
       }
       this.setData(
         {
-          templates,
-          filterCategories,
-          activeCategory,
-          missingCount,
-          summaryText: missingCount
-            ? `还有 ${missingCount} 道可以添加`
-            : '模板里的菜都已添加',
+          templates: view.items,
+          filterCategories: view.filterCategories,
+          activeCategory: view.activeCategory,
+          missingCount: view.missingCount,
+          blockedCount: view.blockedCount,
+          summaryText: view.summaryText,
           loading: false,
           loadFailed: false
         },
         () => this.applyFilter()
       )
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
       const hasData = (this.data.templates || []).length > 0
       this.setData({ loading: false, loadFailed: !hasData })
       wx.showToast({
@@ -140,6 +123,27 @@ Page({
         icon: 'none'
       })
     }
+  },
+
+  markTemplatesAdded(indexes: number[]) {
+    if (!indexes.length) {
+      return
+    }
+    const templates = (this.data.templates || []).map(template =>
+      indexes.indexOf(template.index) > -1 && !template.exists
+        ? Object.assign({}, template, { exists: true })
+        : template
+    )
+    const summary = buildTemplateSummary(templates)
+    this.setData(
+      {
+        templates,
+        missingCount: summary.missingCount,
+        blockedCount: summary.blockedCount,
+        summaryText: summary.summaryText
+      },
+      () => this.applyFilter()
+    )
   },
 
   onSearch(e: any) {
@@ -158,13 +162,14 @@ Page({
       (e && e.detail && e.detail.value) || this.data.keyword || ''
     )
       .trim()
-      .slice(0, 20)
+      .slice(0, TEMPLATE_SEARCH_KEYWORD_MAX)
     if (!value) {
       return
     }
-    const searchHistory = [value]
-      .concat((this.data.searchHistory || []).filter(item => item !== value))
-      .slice(0, SEARCH_HISTORY_MAX)
+    const searchHistory = pushTemplateSearchHistory(
+      this.data.searchHistory,
+      value
+    )
     writeSearchHistory(searchHistory)
     this.setData({ keyword: value, searchHistory })
     this.applyFilter()
@@ -189,8 +194,9 @@ Page({
     if (!keyword) {
       return
     }
-    const searchHistory = (this.data.searchHistory || []).filter(
-      item => item !== keyword
+    const searchHistory = removeTemplateSearchHistory(
+      this.data.searchHistory,
+      keyword
     )
     writeSearchHistory(searchHistory)
     this.setData({ searchHistory })
@@ -198,37 +204,21 @@ Page({
 
   onSelectCategory(e: any) {
     const id = e.currentTarget.dataset.id
-    if (id === this.data.activeCategory) {
+    if (!id || id === this.data.activeCategory) {
       return
     }
     this.setData({ activeCategory: id })
-    try {
-      wx.setStorageSync(CATEGORY_KEY, id)
-    } catch (e) {
-      // 存储失败时只影响下次记忆，不影响本次筛选
-    }
+    writeSavedCategory(id)
     this.applyFilter()
   },
 
   applyFilter() {
-    const keyword = this.data.keyword.trim().toLowerCase()
-    const category = this.data.activeCategory
-    const onlyMissing = this.data.onlyMissing
-    const displayTemplates = this.data.templates.filter(template => {
-      if (onlyMissing && template.exists) {
-        return false
-      }
-      if (category !== 'all' && template.categoryId !== category) {
-        return false
-      }
-      if (!keyword) {
-        return true
-      }
-      const haystack = `${template.name} ${template.desc} ${(
-        template.tags || []
-      ).join(' ')} ${template.recipe || ''}`.toLowerCase()
-      return haystack.indexOf(keyword) > -1
-    })
+    const displayTemplates = filterTemplateItems(
+      this.data.templates,
+      this.data.keyword,
+      this.data.activeCategory,
+      this.data.onlyMissing
+    )
     this.setData({ displayTemplates })
   },
 
@@ -239,50 +229,51 @@ Page({
   },
 
   onImport() {
+    if (this.data.adding) {
+      wx.showToast({ title: '正在添加，稍等一下', icon: 'none' })
+      return
+    }
     wx.navigateTo({ url: '/pages/dish-import/index' })
   },
 
   onCustomAdd() {
-    wx.navigateTo({ url: '/pages/dish-edit/index' })
-  },
-
-  toInput(template: any): DishInput {
-    return {
-      name: template.name,
-      desc: template.desc,
-      price: template.price,
-      categoryId: template.categoryId,
-      tags: template.tags,
-      spicyLevels: template.spicyLevels,
-      addons: template.addons,
-      color: template.color,
-      meals: template.meals,
-      status: template.status,
-      stock: template.stock,
-      isRecommended: template.isRecommended,
-      recipe: template.recipe
+    if (this.data.adding) {
+      wx.showToast({ title: '正在添加，稍等一下', icon: 'none' })
+      return
     }
+    wx.navigateTo({ url: '/pages/dish-edit/index' })
   },
 
   async onAddOne(e: any) {
     if (this.data.adding) {
+      wx.showToast({ title: '正在添加，稍等一下', icon: 'none' })
       return
     }
     const index = Number(e.currentTarget.dataset.index)
-    const template = this.data.templates[index]
+    const template = (this.data.templates || []).find(
+      item => item.index === index
+    )
     if (!template || template.exists) {
+      return
+    }
+    if (template.categoryMissing) {
+      wx.showToast({
+        title: '这道模板的分类已删，先恢复分类再加',
+        icon: 'none'
+      })
       return
     }
     this.setData({
       adding: true,
-      addingName: template.name,
       addingText: `正在添加：${template.name}`,
       lastErrorText: ''
     })
+    let added = false
     try {
-      await saveDish(this.toInput(template))
+      await saveDish(templateToDishInput(template))
+      added = true
+      this.markTemplatesAdded([template.index])
       wx.showToast({ title: '已添加', icon: 'none' })
-      this.load()
     } catch (err: any) {
       this.setData({
         lastErrorText: String((err && err.message) || err || '添加失败')
@@ -292,7 +283,10 @@ Page({
         icon: 'none'
       })
     } finally {
-      this.setData({ adding: false, addingName: '', addingText: '' })
+      this.setData({ adding: false, addingText: '' })
+    }
+    if (added) {
+      this.load()
     }
   },
 
@@ -300,34 +294,68 @@ Page({
     if (this.data.adding) {
       return
     }
-    const missing = this.data.templates.filter(item => !item.exists)
+    if (this.data.loading) {
+      wx.showToast({ title: '模板还在加载，稍等一下', icon: 'none' })
+      return
+    }
+    if (this.data.loadFailed && !(this.data.templates || []).length) {
+      wx.showToast({ title: '模板没加载出来，先点重试', icon: 'none' })
+      return
+    }
+    const templates = this.data.templates || []
+    const missing = templates.filter(
+      item => !item.exists && !item.categoryMissing
+    )
     if (!missing.length) {
-      wx.showToast({ title: '模板里的菜都加过了', icon: 'none' })
+      const blocked = templates.filter(
+        item => !item.exists && item.categoryMissing
+      ).length
+      wx.showToast({
+        title: blocked
+          ? `还有 ${blocked} 道分类已删，加不了`
+          : '模板里的菜都加过了',
+        icon: 'none'
+      })
       return
     }
-    const res: any = await wx.showModal({
-      title: `添加 ${missing.length} 道菜？`,
-      content: '会按模板的价格和分类创建，添加后可以再修改。',
-      confirmText: '添加',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    this.setData({ adding: true, addingText: '准备添加…', lastErrorText: '' })
+    let confirmed = false
+    try {
+      const res: any = await wx.showModal({
+        title: `添加 ${missing.length} 道菜？`,
+        content: '会按模板的价格和分类创建，添加后可以再修改。',
+        confirmText: '添加',
+        cancelText: '算了'
+      })
+      confirmed = Boolean(res && res.confirm)
+    } catch (e) {
+      confirmed = false
+    }
+    if (!confirmed) {
+      this.setData({ adding: false, addingText: '' })
       return
     }
-    this.setData({ adding: true, addingName: '', addingText: '正在添加…' })
     let done = 0
     let lastError = ''
     const failed: string[] = []
+    const addedIndexes: number[] = []
     for (const template of missing) {
       this.setData({ addingText: `正在添加：${template.name}` })
       try {
-        await saveDish(this.toInput(template))
+        await saveDish(templateToDishInput(template))
         done++
+        addedIndexes.push(template.index)
       } catch (err: any) {
         failed.push(template.name)
         lastError = String((err && err.message) || err || '添加失败')
       }
     }
+    this.markTemplatesAdded(addedIndexes)
+    this.setData({
+      adding: false,
+      addingText: '',
+      lastErrorText: lastError
+    })
     if (failed.length) {
       wx.showModal({
         title: `已添加 ${done} 道`,
@@ -340,12 +368,6 @@ Page({
     } else {
       wx.showToast({ title: `已添加 ${done} 道菜`, icon: 'none' })
     }
-    this.setData({
-      adding: false,
-      addingName: '',
-      addingText: '',
-      lastErrorText: lastError
-    })
     this.load()
   }
 })

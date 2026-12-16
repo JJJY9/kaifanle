@@ -83,11 +83,12 @@
           <view class="tpl-meta">{{item.categoryName}} · {{item.mealsText}}</view>
         </view>
         <view
-          wx:if="{{!item.exists}}"
+          wx:if="{{!item.exists && !item.categoryMissing}}"
           class="tpl-add {{adding ? 'disabled' : ''}}"
           data-index="{{item.index}}"
           bindtap="onAddOne"
         >添加</view>
+        <view wx:elif="{{item.categoryMissing}}" class="tpl-done">缺分类</view>
         <view wx:else class="tpl-done">已添加</view>
       </view>
     </view>
