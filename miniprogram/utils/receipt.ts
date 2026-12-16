@@ -1,17 +1,28 @@
 import { roundMoney } from './format'
 
 export function orderReceiptLines(order: any): any[] {
-  return (order.items || []).map((item: any, index: number) => ({
-    key: `${index}-${item.dishId || item.name}`,
-    name: item.name,
-    qty: Number(item.qty || 0),
-    lineTotal: roundMoney(Number(item.price || 0) * Number(item.qty || 0)),
-    specText: Array.isArray(item.specs) ? item.specs.join(' / ') : '',
-    allergenText: Array.isArray(item.allergens)
-      ? item.allergens.join('、')
-      : '',
-    note: item.note || ''
-  }))
+  const items = order && Array.isArray(order.items) ? order.items : []
+  return items
+    .filter((item: any) => item && typeof item === 'object')
+    .map((item: any, index: number) => ({
+      key: `${index}-${item.dishId || item.name}`,
+      name: String(item.name || ''),
+      qty: Number(item.qty) || 0,
+      lineTotal: roundMoney(
+        (Number(item.price) || 0) * (Number(item.qty) || 0)
+      ),
+      specText: Array.isArray(item.specs)
+        ? item.specs.join(' / ')
+        : typeof item.specs === 'string'
+        ? item.specs
+        : '',
+      allergenText: Array.isArray(item.allergens)
+        ? item.allergens
+            .filter((name: any) => name !== null && name !== undefined && name !== '')
+            .join('、')
+        : '',
+      note: item.note || ''
+    }))
 }
 
 // 汇总整单过敏原（去重、保持出现顺序），畸形条目（非数组/空值）直接跳过

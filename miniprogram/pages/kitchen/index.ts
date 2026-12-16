@@ -20,13 +20,22 @@ import {
 } from '../../services/api'
 import {
   MEALS,
-  NEXT_ACTION,
   NEXT_STATUS,
   STATUS_TEXT,
   mealName
 } from '../../utils/constants'
-import { formatTime, itemSummary, dateLabel, dateInputString, formatDate, roundMoney } from '../../utils/format'
+import { dateInputString, formatDate, roundMoney } from '../../utils/format'
 import { orderReceiptLines, receiptText } from '../../utils/receipt'
+import {
+  buildKitchenOrderView,
+  buildKitchenPrep,
+  decorateKitchenSpecialDays,
+  kitchenHistorySearchText,
+  kitchenOrderDate,
+  kitchenOrderItems,
+  kitchenOrderSearchText
+} from '../../utils/kitchen-view'
+import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { TEMPLATE_NEW_ORDER } from '../../config'
 import { getPixelRatio } from '../../utils/system'
@@ -254,6 +263,7 @@ Page({
   _lastPollErrorAt: 0,
   _loadSeq: 0,
   _forceSpecialDays: false,
+  _dataRev: 0,
 
   onShow() {
     this.guard()
@@ -401,6 +411,9 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
+      if (!Array.isArray(orders)) {
+        orders = []
+      }
       // 静默轮询只拉订单；菜品只在非静默加载时刷新；
       // 统计最多每 5 分钟刷新一次，节省云端读取
       let dishes = this.data.dishes
@@ -434,8 +447,8 @@ Page({
           getDishes(),
           getCategories().catch(() => [] as any[])
         ])
-        dishes = dishList
-        if (categories.length) {
+        dishes = Array.isArray(dishList) ? dishList : []
+        if (Array.isArray(categories) && categories.length) {
           this._categories = categories
         }
       }
@@ -470,11 +483,13 @@ Page({
       }
       const activeAll = orders.filter(
         order =>
-          order.status !== 'completed' && order.status !== 'cancelled'
+          order &&
+          typeof order === 'object' &&
+          order.status !== 'completed' &&
+          order.status !== 'cancelled'
       )
       const todayKey = dateInputString()
-      const effectiveDate = (order: any) =>
-        order.scheduledDate || dateInputString(new Date(order.createdAt))
+      const effectiveDate = kitchenOrderDate
       const sortActive = (a: any, b: any) => {
         const rankA =
           STATUS_RANK[a.status] === undefined ? 9 : STATUS_RANK[a.status]
@@ -538,144 +553,9 @@ Page({
       dishes.forEach((dish: any) => {
         dishById[dish.id] = dish
       })
-      const toView = (order: any) => {
-        const createdDate = dateInputString(new Date(order.createdAt))
-        const today = dateInputString()
-        const createdToday = createdDate === today
-        // 提前下的预订单不算「已等」，避免凌晨把今天的预订标成超时
-        const trackWait =
-          createdToday &&
-          (order.scheduledDate || createdDate) === today
-        const totalQty = order.items.reduce(
-          (sum: number, item: any) => sum + Number(item.qty || 0),
-          0
-        )
-        return {
-          ...order,
-          statusText: STATUS_TEXT[order.status],
-          mealText: mealName(order.meal),
-          timeText: formatTime(order.createdAt),
-          dateText: dateLabel(
-            order.scheduledDate ||
-              dateInputString(new Date(order.createdAt))
-          ),
-          groupKey:
-            order.scheduledDate ||
-            dateInputString(new Date(order.createdAt)),
-          summary:
-            itemSummary(order.items.map((item: any) => item.name)) +
-            ` · 共 ${totalQty} 份`,
-          urged: Boolean(
-            order.urgedAt && Date.now() - order.urgedAt < 30 * 60 * 1000
-          ),
-          urgeCount: Number(order.urgeCount || 0),
-          urgeText:
-            Number(order.urgeCount || 0) > 1
-              ? ` · 催了 ${Number(order.urgeCount)} 次`
-              : '',
-          ratingText:
-            order.rating === 3
-              ? '😋 好吃'
-              : order.rating === 2
-              ? '🙂 一般'
-              : order.rating === 1
-              ? '😵 翻车'
-              : '',
-          feedback: order.feedback || '',
-          noteUpdated: Boolean(order.noteUpdatedAt),
-          slotUpdated: Boolean(order.slotUpdatedAt),
-          ratingTags: Array.isArray(order.ratingTags)
-            ? order.ratingTags.slice(0, 4)
-            : [],
-          ratingImages: Array.isArray(order.ratingImages)
-            ? order.ratingImages.slice(0, 3)
-            : [],
-          canReply:
-            order.status === 'completed' &&
-            [1, 2, 3].indexOf(Number(order.rating)) > -1,
-          waitText: (() => {
-            if (!trackWait) {
-              return ''
-            }
-            const minutes = Math.floor(
-              (Date.now() - Number(order.createdAt || 0)) / 60000
-            )
-            return minutes >= 10 ? `等了 ${minutes} 分钟` : ''
-          })(),
-          urgent: (() => {
-            if (!trackWait) {
-              return false
-            }
-            const minutes = Math.floor(
-              (Date.now() - Number(order.createdAt || 0)) / 60000
-            )
-            return (
-              minutes >= 15 &&
-              ['pending', 'accepted', 'cooking'].indexOf(order.status) > -1
-            )
-          })(),
-          totalQty,
-          lastMessageText: (() => {
-            const messages = order.messages || []
-            const last = messages[messages.length - 1]
-            if (!last) {
-              return ''
-            }
-            const prefix = last.role === 'admin' ? '掌勺人' : '她'
-            const content = String(last.content || '')
-            return `${prefix}：${
-              content.length > 30 ? content.slice(0, 30) + '…' : content
-            }`
-          })(),
-          messageBadge: Math.max(0, Number(order.adminUnread) || 0),
-          allergyText: (() => {
-            const seen: Record<string, boolean> = {}
-            const list: string[] = []
-            order.items.forEach((item: any) => {
-              const dish = dishById[item.dishId]
-              const allergens =
-                Array.isArray(item.allergens) && item.allergens.length
-                  ? item.allergens
-                  : (dish && dish.allergens) || []
-              allergens.forEach((name: string) => {
-                if (name && !seen[name]) {
-                  seen[name] = true
-                  list.push(name)
-                }
-              })
-            })
-            return list.join('、')
-          })(),
-          itemLines: order.items.map((item: any, index: number) => ({
-            key: `${order.id}-${index}`,
-            dishId: item.dishId,
-            hasRecipe: Boolean(
-              dishById[item.dishId] && dishById[item.dishId].recipe
-            ),
-            name: item.name,
-            qty: item.qty,
-            specText: (item.specs || []).join(' / '),
-            note: item.note
-          })),
-          profileText:
-            order.profile &&
-            (order.profile.dislikes.length || order.profile.tastes.length)
-              ? [
-                  order.profile.dislikes.length
-                    ? `忌口：${order.profile.dislikes.join('、')}`
-                    : '',
-                  order.profile.tastes.length
-                    ? `口味：${order.profile.tastes.join('、')}`
-                    : ''
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : '',
-          actionText: NEXT_ACTION[order.status] || '',
-          actionLabel:
-            ((NEXT_ACTION[order.status] || '') as string) + ' →'
-        }
-      }
+      const now = Date.now()
+      const toView = (order: any) =>
+        buildKitchenOrderView(order, dishById, now, todayKey)
       const view = active.map(toView)
       const preorders = preorderOrders.map(toView)
       const history = silent
@@ -683,80 +563,16 @@ Page({
         : orders
             .filter(
               order =>
-                order.status === 'completed' || order.status === 'cancelled'
+                order &&
+                (order.status === 'completed' || order.status === 'cancelled')
             )
             .map(toView)
 
-      // 今日备菜：把今天所有未完成订单按餐次、菜名汇总
-      const prepMap: Record<string, number> = {}
-      const prepMealMap: Record<string, Record<string, number>> = {
-        breakfast: {},
-        lunch: {},
-        dinner: {}
-      }
-      active
-        .filter(
-          order =>
-            (order.scheduledDate ||
-              dateInputString(new Date(order.createdAt))) === todayKey
-        )
-        .forEach(order => {
-          const bucket =
-            prepMealMap[order.meal] || prepMealMap.lunch
-          order.items.forEach((item: any) => {
-            const name = String(item.name || '')
-            if (name) {
-              prepMap[name] = (prepMap[name] || 0) + Number(item.qty || 0)
-              bucket[name] = (bucket[name] || 0) + Number(item.qty || 0)
-            }
-          })
-        })
-      const prepItems = Object.keys(prepMap)
-        .map(name => ({ name, qty: prepMap[name] }))
-        .sort((a, b) => b.qty - a.qty)
-      const prepMealAllergens: Record<string, Record<string, boolean>> = {
-        breakfast: {},
-        lunch: {},
-        dinner: {}
-      }
-      active
-        .filter(
-          order =>
-            (order.scheduledDate ||
-              dateInputString(new Date(order.createdAt))) === todayKey
-        )
-        .forEach(order => {
-          const bucket = prepMealAllergens[order.meal] || prepMealAllergens.lunch
-          ;(order.items || []).forEach((item: any) => {
-            const dish = dishById[item.dishId]
-            const allergens =
-              Array.isArray(item.allergens) && item.allergens.length
-                ? item.allergens
-                : (dish && dish.allergens) || []
-            allergens.forEach((name: string) => {
-              if (name) {
-                bucket[name] = true
-              }
-            })
-          })
-        })
-      const prepGroups = MEALS.map(meal => {
-        const items = Object.keys(prepMealMap[meal.id] || {})
-          .map(name => ({
-            name,
-            qty: prepMealMap[meal.id][name]
-          }))
-          .sort((a, b) => b.qty - a.qty)
-        return {
-          meal: meal.id,
-          mealText: mealName(meal.id),
-          items,
-          total: items.reduce((sum, item) => sum + item.qty, 0),
-          allergyText: Object.keys(prepMealAllergens[meal.id] || {}).join('、')
-        }
-      }).filter(group => group.items.length)
+      // 今日备菜：把今天所有未完成订单按餐次、菜名汇总（畸形条目在工具函数里跳过）
+      const prepSummary = buildKitchenPrep(active, dishById, todayKey)
+      const prepItems = prepSummary.prepItems
       const prepDishChecked = readPrepDishChecked()
-      const prepGroupsWithDone = prepGroups.map(group => ({
+      const prepGroupsWithDone = prepSummary.prepGroups.map(group => ({
         ...group,
         items: group.items.map(item => ({
           ...item,
@@ -771,73 +587,12 @@ Page({
           }
         })
       })
-      const prepTotal = prepItems.reduce((sum, item) => sum + item.qty, 0)
-
-      // 采购食材：按菜品配方和订单份数汇总，数字用量可累加
-      const ingNum: Record<string, number> = {}
-      const ingText: Record<
-        string,
-        { name: string; amount: string; portions: number }
-      > = {}
-      active
-        .filter(
-          order =>
-            (order.scheduledDate ||
-              dateInputString(new Date(order.createdAt))) === todayKey
-        )
-        .forEach(order => {
-          order.items.forEach((item: any) => {
-            const dish = dishById[item.dishId]
-            if (!dish || !Array.isArray(dish.ingredients)) {
-              return
-            }
-            const qty = Number(item.qty || 0)
-            dish.ingredients.forEach((line: string) => {
-              const match = String(line || '').match(/^(\S+)\s*(.*)$/)
-              if (!match) {
-                return
-              }
-              const name = match[1]
-              const amount = String(match[2] || '').trim()
-              const num = amount.match(/^(\d+(?:\.\d+)?)\s*(.*)$/)
-              if (num) {
-                const key = `${name}|${num[2]}`
-                ingNum[key] = (ingNum[key] || 0) + Number(num[1]) * qty
-              } else {
-                const key = `${name}|${amount || '适量'}`
-                if (!ingText[key]) {
-                  ingText[key] = {
-                    name,
-                    amount: amount || '适量',
-                    portions: 0
-                  }
-                }
-                ingText[key].portions += qty
-              }
-            })
-          })
-        })
-      const formatAmount = (value: number) =>
-        String(Math.round(value * 10) / 10)
+      const prepTotal = prepSummary.prepTotal
       const prepChecked = readPrepChecked()
-      const prepIngredients = Object.keys(ingNum)
-        .map(key => {
-          const parts = key.split('|')
-          return {
-            key,
-            name: parts[0],
-            text: `${formatAmount(ingNum[key])}${parts[1] || ''}`
-          }
-        })
-        .concat(
-          Object.keys(ingText).map(key => ({
-            key,
-            name: ingText[key].name,
-            text: `${ingText[key].amount}（${ingText[key].portions} 份）`
-          }))
-        )
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map(item => ({ ...item, done: Boolean(prepChecked[item.key]) }))
+      const prepIngredients = prepSummary.prepIngredients.map(item => ({
+        ...item,
+        done: Boolean(prepChecked[item.key])
+      }))
 
       // 近 7 天经营概况（不含已取消订单）；静默轮询沿用上次结果
       let weekStats = this.data.weekStats
@@ -845,13 +600,19 @@ Page({
       let weekBarTotal = this.data.weekBarTotal
       if (!silent) {
         const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
-        const valid = orders.filter(order => order.status !== 'cancelled')
+        const valid = orders.filter(
+          order =>
+            order && typeof order === 'object' && order.status !== 'cancelled'
+        )
         const weekOrders = valid.filter(order => order.createdAt >= weekAgo)
         const weekDishCount: Record<string, number> = {}
         weekOrders.forEach(order => {
-          order.items.forEach((item: any) => {
-            weekDishCount[item.name] =
-              (weekDishCount[item.name] || 0) + Number(item.qty || 0)
+          kitchenOrderItems(order).forEach((item: any) => {
+            const name = String(item.name || '')
+            if (name) {
+              weekDishCount[name] =
+                (weekDishCount[name] || 0) + (Number(item.qty) || 0)
+            }
           })
         })
         const weekTopDish =
@@ -877,10 +638,10 @@ Page({
         const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']
         const dayMap: Record<string, number> = {}
         valid.forEach(order => {
-          const key =
-            order.scheduledDate ||
-            dateInputString(new Date(order.createdAt))
-          dayMap[key] = (dayMap[key] || 0) + Number(order.amount || 0)
+          const key = kitchenOrderDate(order)
+          if (key) {
+            dayMap[key] = (dayMap[key] || 0) + (Number(order.amount) || 0)
+          }
         })
         const bars: any[] = []
         for (let i = 6; i >= 0; i--) {
@@ -926,6 +687,7 @@ Page({
             replies: orders
               .filter(
                 order =>
+                  order &&
                   order.status === 'completed' &&
                   [1, 2, 3].indexOf(Number(order.rating)) > -1 &&
                   !order.ownerReply
@@ -960,6 +722,8 @@ Page({
             : `还差 ¥${Number((dailyGoal - revenue).toFixed(2))}`
           : ''
 
+      // 版本号递增：正在生成的海报据此判断数据是否已刷新，避免把旧图当新图用
+      this._dataRev++
       this.setData({
         orders: view,
         ordersView: this.filterOrders(view),
@@ -2111,27 +1875,7 @@ Page({
   },
 
   decorateSpecialDays(days: any[]): any[] {
-    return (days || []).map((day, index) => {
-      const dateParts = String(day.date || '').split('-')
-      return {
-        key: `${day.kind}-${day.date}-${index}`,
-        kind: day.kind,
-        days: Number(day.days),
-        emoji: day.kind === 'birthday' ? '🎂' : '💗',
-        label: day.kind === 'birthday' ? '生日' : '纪念日',
-        dateText:
-          dateParts.length === 2
-            ? `${Number(dateParts[0])}月${Number(dateParts[1])}日`
-            : String(day.date || ''),
-        daysText:
-          day.days === 0
-            ? '今天'
-            : day.days === 1
-            ? '明天'
-            : `还有 ${day.days} 天`,
-        urgent: Number(day.days) <= 3
-      }
-    })
+    return decorateKitchenSpecialDays(days)
   },
 
   lowStockLimit(): number {
@@ -2152,18 +1896,7 @@ Page({
         if (!keyword) {
           return true
         }
-        const text = [
-          order.no,
-          order.summary,
-          order.note,
-          order.address,
-          order.mode,
-          (order.items || []).map((item: any) => item.name).join(' ')
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-        return text.indexOf(keyword) > -1
+        return kitchenOrderSearchText(order).indexOf(keyword) > -1
       })
   },
 
@@ -2318,22 +2051,9 @@ Page({
       .trim()
       .toLowerCase()
     const matched = keyword
-      ? tagged.filter(order => {
-          const haystack = [
-            order.no,
-            order.summary,
-            order.note,
-            order.address,
-            order.feedback,
-            order.ownerReply,
-            ...(order.ratingTags || []),
-            ...(order.items || []).map((item: any) => item.name)
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-          return haystack.indexOf(keyword) > -1
-        })
+      ? tagged.filter(
+          order => kitchenHistorySearchText(order).indexOf(keyword) > -1
+        )
       : tagged
     const limit =
       typeof cap === 'number'
@@ -2504,9 +2224,34 @@ Page({
     }
     this.setData({ historyFileBusy: true })
     try {
+      const fs = wx.getFileSystemManager()
+      // 清掉之前导出的历史 CSV，避免用户目录里堆积
+      const oldFiles: string[] = await new Promise(resolve => {
+        try {
+          fs.readdir({
+            dirPath: wx.env.USER_DATA_PATH,
+            success: (res: any) => resolve((res && res.files) || []),
+            fail: () => resolve([])
+          })
+        } catch (e) {
+          resolve([])
+        }
+      })
+      oldFiles
+        .filter(name => /^history-.*\.csv$/.test(name))
+        .forEach(name => {
+          try {
+            fs.unlink({
+              filePath: `${wx.env.USER_DATA_PATH}/${name}`,
+              fail: () => {}
+            })
+          } catch (e) {
+            // 忽略清理失败
+          }
+        })
       const filePath = `${wx.env.USER_DATA_PATH}/history-${Date.now()}.csv`
       await new Promise((resolve, reject) => {
-        wx.getFileSystemManager().writeFile({
+        fs.writeFile({
           filePath,
           data: csv,
           encoding: 'utf8',
@@ -2687,7 +2432,10 @@ Page({
     if (this.data.posterMaking) {
       return
     }
-    const stats = this.data.stats || {}
+    const rev = this._dataRev
+    const stats = { ...(this.data.stats || {}) }
+    const pendingCount = Number(this.data.pendingCount || 0)
+    const preorderCount = (this.data.preorders || []).length
     this.setData({ posterMaking: true })
     try {
       const canvas: any = await new Promise((resolve, reject) => {
@@ -2711,6 +2459,7 @@ Page({
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
+      const measure = (text: string) => ctx.measureText(text).width
 
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
@@ -2735,7 +2484,7 @@ Page({
       ctx.fillText('今日营收', 48, 230)
       ctx.fillStyle = '#FF6B35'
       ctx.font = 'bold 82px "PingFang SC", sans-serif'
-      ctx.fillText(`¥${Number(stats.revenue || 0)}`, 48, 300)
+      ctx.fillText(`¥${roundMoney(Number(stats.revenue) || 0)}`, 48, 300)
 
       ctx.fillStyle = '#111111'
       ctx.font = 'bold 30px "PingFang SC", sans-serif'
@@ -2749,9 +2498,7 @@ Page({
       ctx.font = '26px "PingFang SC", sans-serif'
       ctx.fillStyle = '#5C5C5C'
       ctx.fillText(
-        `待处理 ${Number(this.data.pendingCount || 0)} 单 · 未来预订 ${Number(
-          (this.data.preorders || []).length
-        )} 单`,
+        `待处理 ${pendingCount} 单 · 未来预订 ${preorderCount} 单`,
         48,
         440
       )
@@ -2762,7 +2509,11 @@ Page({
         ctx.fillStyle = '#FFFFFF'
         ctx.font = 'bold 28px "PingFang SC", sans-serif'
         ctx.fillText(
-          `最受欢迎：${stats.topDish} ×${Number(stats.topQty || 0)}`,
+          fitTextByWidth(
+            `最受欢迎：${stats.topDish} ×${Number(stats.topQty || 0)}`,
+            width - 96 - 40,
+            measure
+          ),
           68,
           540
         )
@@ -2798,6 +2549,11 @@ Page({
           fail: reject
         } as any)
       })
+      if (rev !== this._dataRev) {
+        this.setData({ posterMaking: false })
+        wx.showToast({ title: '数据刚刷新，请重新生成', icon: 'none' })
+        return
+      }
       this.setData({ posterMaking: false, posterPath: path })
       wx.showToast({ title: '小结图已生成', icon: 'none' })
     } catch (e: any) {
@@ -2845,11 +2601,14 @@ Page({
     if (this.data.prepPosterMaking) {
       return
     }
-    const items = this.data.prepItems || []
+    const rev = this._dataRev
+    const items = (this.data.prepItems || []).slice()
     if (!items.length) {
       wx.showToast({ title: '今天还没有要备的菜', icon: 'none' })
       return
     }
+    const allIngredients = (this.data.prepIngredients || []).slice()
+    const prepTotal = this.data.prepTotal
     this.setData({ prepPosterMaking: true })
     try {
       const canvas: any = await new Promise((resolve, reject) => {
@@ -2873,6 +2632,7 @@ Page({
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
+      const measure = (text: string) => ctx.measureText(text).width
 
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
@@ -2889,14 +2649,18 @@ Page({
       ctx.fillText('今日采购清单', 48, 78)
       ctx.fillStyle = '#111111'
       ctx.font = '24px "PingFang SC", sans-serif'
-      ctx.fillText(`${formatDate()} · 共 ${this.data.prepTotal} 份`, 48, 170)
+      ctx.fillText(`${formatDate()} · 共 ${prepTotal} 份`, 48, 170)
 
       ctx.font = '26px "PingFang SC", sans-serif'
       ctx.fillStyle = '#111111'
       ctx.font = '26px "PingFang SC", sans-serif'
       const dishLines = items.slice(0, 8)
       dishLines.forEach((item: any, index: number) => {
-        ctx.fillText(`${item.name} × ${item.qty}`, 48, 220 + index * 38)
+        ctx.fillText(
+          fitTextByWidth(`${item.name} × ${item.qty}`, width - 96, measure),
+          48,
+          220 + index * 38
+        )
       })
       if (items.length > 8) {
         ctx.fillStyle = '#5C5C5C'
@@ -2904,15 +2668,19 @@ Page({
         ctx.fillText(`…还有 ${items.length - 8} 道菜`, 48, 530)
       }
 
-      const ingredients = (this.data.prepIngredients || []).slice(0, 6)
+      const ingredients = allIngredients.slice(0, 6)
       ctx.fillStyle = '#111111'
       ctx.font = 'bold 26px "PingFang SC", sans-serif'
       ctx.fillText('食材', 48, 570)
       ctx.font = '23px "PingFang SC", sans-serif'
       ingredients.forEach((item: any, index: number) => {
-        ctx.fillText(`${item.name} ${item.text}`, 48, 612 + index * 32)
+        ctx.fillText(
+          fitTextByWidth(`${item.name} ${item.text}`, width - 96, measure),
+          48,
+          612 + index * 32
+        )
       })
-      if ((this.data.prepIngredients || []).length > 6) {
+      if (allIngredients.length > 6) {
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '20px "PingFang SC", sans-serif'
         ctx.fillText('…食材较多，完整清单请复制采购清单', 48, 820)
@@ -2933,6 +2701,11 @@ Page({
           fail: reject
         } as any)
       })
+      if (rev !== this._dataRev) {
+        this.setData({ prepPosterMaking: false })
+        wx.showToast({ title: '数据刚刷新，请重新生成', icon: 'none' })
+        return
+      }
       this.setData({ prepPosterMaking: false, prepPosterPath: path })
       wx.showToast({ title: '采购图已生成', icon: 'none' })
     } catch (e: any) {
@@ -3077,31 +2850,30 @@ Page({
     })
     const todayOrders = Object.keys(map)
       .map(id => map[id])
-      .filter(
-        order =>
-          (order.scheduledDate ||
-            dateInputString(new Date(order.createdAt))) === todayKey
-      )
+      .filter(order => kitchenOrderDate(order) === todayKey)
     if (!todayOrders.length) {
       wx.showToast({ title: '今天还没有订单', icon: 'none' })
       return
     }
     const valid = todayOrders.filter(order => order.status !== 'cancelled')
     const revenue = roundMoney(
-      valid.reduce((sum, order) => sum + Number(order.amount || 0), 0)
+      valid.reduce((sum, order) => sum + (Number(order.amount) || 0), 0)
     )
     const lines = todayOrders.map(order => {
-      const items = order.items
-        .map((item: any) => `${item.name}×${item.qty}`)
+      const items = kitchenOrderItems(order)
+        .map((item: any) => `${item.name}×${Number(item.qty) || 0}`)
         .join('、')
       return `#${order.no} ${mealName(order.meal)} ${
         STATUS_TEXT[order.status]
-      } ${items} ¥${order.amount}`
+      } ${items} ¥${roundMoney(Number(order.amount) || 0)}`
     })
     const dishMap: Record<string, number> = {}
     valid.forEach(order => {
-      order.items.forEach((item: any) => {
-        dishMap[item.name] = (dishMap[item.name] || 0) + Number(item.qty || 0)
+      kitchenOrderItems(order).forEach((item: any) => {
+        const name = String(item.name || '')
+        if (name) {
+          dishMap[name] = (dishMap[name] || 0) + (Number(item.qty) || 0)
+        }
       })
     })
     const prep = Object.keys(dishMap)

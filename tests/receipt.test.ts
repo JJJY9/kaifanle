@@ -47,6 +47,27 @@ test('receiptText：包含订单号、菜品、合计与评价回复', () => {
   assert.ok(text.indexOf('掌勺人：谢谢喜欢') > -1)
 })
 
+test('orderReceiptLines：畸形订单条目（非数组 items / null 条目 / 坏数量）不抛错', () => {
+  assert.deepEqual(orderReceiptLines({}), [])
+  assert.deepEqual(orderReceiptLines({ items: 'oops' }), [])
+  assert.deepEqual(orderReceiptLines(null), [])
+  const lines = orderReceiptLines({
+    items: [
+      null,
+      { dishId: 'd01', name: '旧菜', price: 'abc', qty: 2, specs: '微辣', allergens: [null, '花生', ''] },
+      { name: '坏数量', price: 5, qty: 'abc' }
+    ]
+  })
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].name, '旧菜')
+  assert.equal(lines[0].qty, 2)
+  assert.equal(lines[0].lineTotal, 0)
+  assert.equal(lines[0].specText, '微辣')
+  assert.equal(lines[0].allergenText, '花生')
+  assert.equal(lines[1].qty, 0)
+  assert.equal(lines[1].lineTotal, 0)
+})
+
 test('orderAllergenText：跨菜去重并保持出现顺序', () => {
   const text = orderAllergenText([
     { allergens: ['花生', '牛奶'] },
