@@ -453,6 +453,20 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.11 WXML 条件指令结构：wx:elif / wx:else 必须紧跟 wx:if / wx:elif 兄弟元素
+//      （中间只能有空白/注释，否则条件链断开、分支渲染错乱），同一元素只能带一个条件
+//      指令；wx:key 只能是字段名或 *this（不能写 {{}} 插值）且只能配合 wx:for 使用。
+const wxmlCondition = require('./wxml-condition')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const problems = wxmlCondition.checkWxmlCondition(
+    fs.readFileSync(file, 'utf8')
+  )
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
