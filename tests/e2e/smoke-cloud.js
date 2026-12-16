@@ -966,6 +966,58 @@ async function run() {
   assert.strictEqual(tplData.thing11.value.indexOf('\n'), -1)
   assert.ok(tplData.thing11.value.length <= 20)
 
+  // 订阅消息字段健壮性：事务降级订单号带后缀、空白备注、emoji 截断、坏金额/时间
+  const hasLoneSurrogate = text => {
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i)
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const next = text.charCodeAt(i + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i++
+        } else {
+          return true
+        }
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        return true
+      }
+    }
+    return false
+  }
+  const tplFallback = templates.newOrderData({
+    items: [
+      { name: '🍅番茄牛腩饭加蛋不要葱', qty: 2 },
+      { name: '🥣紫菜蛋花汤', qty: 1 },
+      { name: '小菜', qty: 1 }
+    ],
+    no: '042-k3x',
+    amount: 0.1 + 0.2,
+    note: '   \n  ',
+    createdAt: NaN
+  })
+  assert.strictEqual(tplFallback.number2.value, '42')
+  assert.strictEqual(tplFallback.amount3.value, '¥0.30')
+  assert.strictEqual(tplFallback.thing4.value, '没有备注')
+  assert.ok(Array.from(tplFallback.thing11.value).length <= 20)
+  assert.strictEqual(hasLoneSurrogate(tplFallback.thing11.value), false)
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(tplFallback.time36.value))
+
+  const tplEmojiNote = templates.newOrderData({
+    items: [{ name: '蛋炒饭', qty: 1 }],
+    no: '007',
+    amount: 12,
+    note: '😀'.repeat(25),
+    createdAt: Date.now()
+  })
+  assert.strictEqual(Array.from(tplEmojiNote.thing4.value).length, 20)
+  assert.strictEqual(hasLoneSurrogate(tplEmojiNote.thing4.value), false)
+
+  const tplStatus = templates.orderStatusData({
+    items: [{ name: '🍜牛肉面', qty: 1 }],
+    no: undefined
+  })
+  assert.strictEqual(tplStatus.character_string6.value, '-')
+  assert.strictEqual(hasLoneSurrogate(tplStatus.thing1.value), false)
+
   res = await call('getOrders', {}, 'girl-openid')
   assert.strictEqual(res.data.length, 1)
 

@@ -44,7 +44,8 @@ function oneLine(value) {
 
 // 云函数运行环境默认 UTC，这里统一按北京时间格式化
 function formatTime(ts) {
-  const d = new Date(ts + 8 * 60 * 60 * 1000)
+  const value = Number(ts)
+  const d = new Date((isFinite(value) ? value : Date.now()) + 8 * 60 * 60 * 1000)
   return (
     d.getUTCFullYear() +
     '-' +
@@ -60,8 +61,14 @@ function formatTime(ts) {
   )
 }
 
+// 按码点截断，避免把 emoji 代理对切成半个字符
+function clipCodePoints(text, max) {
+  const chars = Array.from(String(text || ''))
+  return chars.length > max ? chars.slice(0, max).join('') : chars.join('')
+}
+
 function summary(items) {
-  const names = (items || []).map(
+  const names = (Array.isArray(items) ? items : []).map(
     item => `${oneLine(item && item.name)}×${item && item.qty}`
   )
   if (!names.length) {
@@ -69,7 +76,23 @@ function summary(items) {
   }
   const text =
     names.slice(0, 2).join('、') + (names.length > 2 ? '…' : '')
-  return text.length > 20 ? text.slice(0, 19) + '…' : text
+  const chars = Array.from(text)
+  return chars.length > 20 ? chars.slice(0, 19).join('') + '…' : text
+}
+
+// number 类型模板字段只收纯数字；事务不可用时订单号带随机后缀（如 042-k3x），
+// 直接 Number() 会得到 NaN 导致整条消息被拒收
+function orderNoNumber(no) {
+  const head = String(no == null ? '' : no)
+    .split('-')[0]
+    .replace(/\D/g, '')
+  const num = Number(head)
+  return head && isFinite(num) ? String(num) : '0'
+}
+
+function orderAmount(amount) {
+  const num = Number(amount)
+  return isFinite(num) && num >= 0 ? num : 0
 }
 
 // 新订单提醒（发给管理员）
@@ -77,9 +100,11 @@ function summary(items) {
 function newOrderData(order) {
   return {
     thing11: { value: summary(order.items) },
-    number2: { value: String(Number(order.no)) },
-    amount3: { value: '¥' + Number(order.amount).toFixed(2) },
-    thing4: { value: oneLine(order.note || '没有备注').slice(0, 20) },
+    number2: { value: orderNoNumber(order.no) },
+    amount3: { value: '¥' + orderAmount(order.amount).toFixed(2) },
+    thing4: {
+      value: clipCodePoints(oneLine(order.note), 20) || '没有备注'
+    },
     time36: { value: formatTime(order.createdAt) }
   }
 }
@@ -90,7 +115,7 @@ function orderStatusData(order) {
   return {
     thing1: { value: summary(order.items) },
     phrase2: { value: '已出锅' },
-    character_string6: { value: order.no },
+    character_string6: { value: String(order.no || '-') },
     time16: { value: formatTime(Date.now()) },
     thing5: { value: '趁热吃，饭在等你' }
   }

@@ -803,7 +803,8 @@ Page({
     }
   },
 
-  async onSubscribeReady() {    if (!TEMPLATE_ORDER_STATUS) {
+  async onSubscribeReady() {
+    if (!TEMPLATE_ORDER_STATUS) {
       wx.showToast({ title: '还没配置提醒模板', icon: 'none' })
       return
     }
@@ -811,7 +812,7 @@ Page({
       const res: any = await wx.requestSubscribeMessage({
         tmplIds: [TEMPLATE_ORDER_STATUS]
       })
-      const accepted = res[TEMPLATE_ORDER_STATUS] === 'accept'
+      const accepted = !!(res && res[TEMPLATE_ORDER_STATUS] === 'accept')
       wx.showToast({
         title: accepted ? '出锅时提醒你' : '好的，不打扰',
         icon: 'none'

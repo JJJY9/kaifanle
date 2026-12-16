@@ -3242,7 +3242,7 @@ Page({
       const res: any = await wx.requestSubscribeMessage({
         tmplIds: [TEMPLATE_NEW_ORDER]
       })
-      const accepted = res[TEMPLATE_NEW_ORDER] === 'accept'
+      const accepted = !!(res && res[TEMPLATE_NEW_ORDER] === 'accept')
       wx.showToast({
         title: accepted ? '下一单会提醒你' : '好的，不打扰',
         icon: 'none'
