@@ -85,6 +85,16 @@ if (!fs.existsSync(sitemapPath)) {
   }
 }
 
+// 2.6 tabBar 配置：pagePath 已在 pages 注册、图标文件存在、list 数量合法
+const wxmlTags = require('./wxml-tags')
+for (const problem of wxmlTags.checkTabBar(
+  appJson.tabBar,
+  appJson.pages || [],
+  rel => fs.existsSync(path.join(ROOT, rel))
+)) {
+  errors.push(problem)
+}
+
 // 3. usingComponents 指向的组件文件存在
 for (const file of files.filter(f => f.endsWith('.json'))) {
   let json
@@ -167,6 +177,25 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
     fs.readFileSync(tsPath, 'utf8')
   )
   for (const problem of problems) {
+    errors.push(`${path.relative(ROOT, file)}: ${problem}`)
+  }
+}
+
+// 5.6 WXML 自定义组件标签必须在 usingComponents 中声明（本页 json 或 app.json 全局）
+const globalComponents = appJson.usingComponents || {}
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const jsonPath = file.replace(/\.wxml$/, '.json')
+  let ownComponents = {}
+  if (fs.existsSync(jsonPath)) {
+    try {
+      ownComponents = JSON.parse(fs.readFileSync(jsonPath, 'utf8')).usingComponents || {}
+    } catch (e) {
+      ownComponents = {}
+    }
+  }
+  const declared = Object.assign({}, globalComponents, ownComponents)
+  const source = fs.readFileSync(file, 'utf8')
+  for (const problem of wxmlTags.checkCustomTags(source, declared)) {
     errors.push(`${path.relative(ROOT, file)}: ${problem}`)
   }
 }
