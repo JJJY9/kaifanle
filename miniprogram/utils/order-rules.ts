@@ -1,8 +1,16 @@
-import type { Dish } from '../services/types'
+import type { Dish, MealId } from '../services/types'
+import { mealName } from './constants'
+import { dateInputString, dateLabel } from './format'
 
 // 与服务端 createOrder 的限制保持一致：单道菜 1~20 份、一单最多 20 道
 export const MAX_LINE_QTY = 20
 export const MAX_ORDER_LINES = 20
+
+export interface RecipeMenuLike {
+  exists?: boolean
+  open?: boolean
+  dishIds?: string[]
+}
 
 export function clampLineQty(value: any): number {
   const qty = Math.floor(Number(value))
@@ -68,4 +76,54 @@ export function addBlockedReason(
     return '今天卖完啦'
   }
   return ''
+}
+
+// 菜谱页「点这道」前的菜单准入：与服务端 createOrder 一致——目标日期这一餐排了菜单时，
+// 菜品必须在菜单里且这一餐没有暂停接单；还没排菜单（或菜单读取失败传 null）时放行，服务端仍会兜底
+export function recipeMenuBlockedReason(
+  dishId: string,
+  menu: RecipeMenuLike | null | undefined
+): string {
+  if (!menu || !menu.exists) {
+    return ''
+  }
+  if (menu.open === false) {
+    return '这一餐暂停接单'
+  }
+  const dishIds = Array.isArray(menu.dishIds) ? menu.dishIds : []
+  if (dishId && dishIds.indexOf(dishId) === -1) {
+    return '这道菜不在这一餐的菜单里'
+  }
+  return ''
+}
+
+// 菜谱页下单目标：日期重新夹取到今起 7 天内（跨天/超窗回落到今天），文案为「明天晚餐 / 12月21日午餐」
+export function recipeOrderTarget(
+  requestedDate: string,
+  meal: string,
+  today?: string
+): { date: string; text: string } {
+  const todayKey =
+    typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today)
+      ? today
+      : dateInputString()
+  const base = new Date(todayKey + 'T00:00:00')
+  const maxDate = isNaN(base.getTime())
+    ? todayKey
+    : dateInputString(
+        new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7)
+      )
+  const requested = typeof requestedDate === 'string' ? requestedDate : ''
+  const date =
+    /^\d{4}-\d{2}-\d{2}$/.test(requested) &&
+    requested >= todayKey &&
+    requested <= maxDate
+      ? requested
+      : todayKey
+  const label = dateLabel(date, todayKey)
+  const mealText = mealName(meal as MealId) || '午餐'
+  return {
+    date,
+    text: `${label === '今天' ? '' : label}${mealText}`
+  }
 }

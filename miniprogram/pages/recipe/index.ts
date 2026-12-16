@@ -1,10 +1,22 @@
-import { getDish, getDishStats, getDishes, getMe } from '../../services/api'
+import type { MealId } from '../../services/types'
+import {
+  getDish,
+  getDishStats,
+  getDishes,
+  getMe,
+  getMenuForDate
+} from '../../services/api'
 import { favorites } from '../../store/favorites'
 import { cart } from '../../store/cart'
-import { currentMeal, dateInputString, dateLabel, formatElapsed } from '../../utils/format'
+import { currentMeal, formatElapsed } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { fitTextByWidth } from '../../utils/canvas-text'
-import { clampLineQty, MAX_LINE_QTY } from '../../utils/order-rules'
+import {
+  clampLineQty,
+  MAX_LINE_QTY,
+  recipeMenuBlockedReason,
+  recipeOrderTarget
+} from '../../utils/order-rules'
 import { getPixelRatio } from '../../utils/system'
 
 const STEP_PROGRESS_KEY = 'kfl_recipe_steps_v1'
@@ -91,18 +103,14 @@ Page({
   _cookTotalSeconds: 0,
   _visible: true,
   _favUnsub: null as null | (() => void),
+  // 从「编辑菜品」返回时需要静默重载，避免继续展示旧的名称/价格/做法
+  _reloadOnShow: false,
+  _orderChecking: false,
+  _loadSeq: 0,
 
   onLoad(options: any) {
     this.dishId = options.id || ''
-    const today = dateInputString()
-    const max = new Date()
-    max.setDate(max.getDate() + 7)
-    const maxDate = dateInputString(max)
-    const requestedDate = String(options.date || '')
-    this.orderDate =
-      requestedDate && requestedDate >= today && requestedDate <= maxDate
-        ? requestedDate
-        : today
+    this.orderDate = String(options.date || '')
     const requestedMeal = String(options.meal || '')
     this.requestedMeal =
       ['breakfast', 'lunch', 'dinner'].indexOf(requestedMeal) > -1
@@ -137,6 +145,27 @@ Page({
         cookElapsedText: formatElapsed(this._cookStepSeconds)
       })
     }
+    // 停留期间跨天后「明天午餐」可能已变成今天，回到前台时按当前日期重算文案
+    if (this.data.dish) {
+      const slot = this.currentOrderSlot()
+      if (slot.text !== this.data.orderTargetText) {
+        this.setData({ orderTargetText: slot.text })
+      }
+    }
+    if (this._reloadOnShow) {
+      this._reloadOnShow = false
+      this.load()
+    }
+  },
+
+  // 当前下单目标：日期重新夹取到今起 7 天内，文案与按钮保持一致
+  currentOrderSlot(): { date: string; meal: MealId; text: string } {
+    const meal =
+      ['breakfast', 'lunch', 'dinner'].indexOf(this.data.orderMeal) > -1
+        ? (this.data.orderMeal as MealId)
+        : 'lunch'
+    const target = recipeOrderTarget(this.orderDate, meal)
+    return { date: target.date, meal, text: target.text }
   },
 
   onHide() {
@@ -144,11 +173,16 @@ Page({
   },
 
   async load() {
+    const seq = ++this._loadSeq
+    const hadDish = Boolean(this.data.dish)
     this.setData({ error: '' })
     try {
       const dish = await getDish(this.dishId)
+      if (seq !== this._loadSeq) {
+        return
+      }
       if (!dish) {
-        throw new Error('菜品不存在')
+        throw new Error(hadDish ? '这道菜已被删除' : '菜品不存在')
       }
       const steps = String(dish.recipe || '')
         .split('\n')
@@ -158,6 +192,9 @@ Page({
         getMe().catch(() => null),
         getDishStats(dish.id).catch(() => null)
       ])
+      if (seq !== this._loadSeq) {
+        return
+      }
       let statsText = ''
       if (stats && stats.orders > 0) {
         statsText = `近 ${stats.days} 天被点 ${stats.orders} 次 · 共 ${stats.qty} 份`
@@ -184,7 +221,9 @@ Page({
         text,
         done: doneIndices.indexOf(index) > -1
       }))
-      const ingredients = (dish.ingredients || [])
+      const ingredients = (
+        Array.isArray(dish.ingredients) ? dish.ingredients : []
+      )
         .map((item: any) => String(item || '').trim())
         .filter(Boolean)
       const ingredientDone =
@@ -206,14 +245,10 @@ Page({
           : ['lunch', 'dinner', 'breakfast'].find(
               meal => dishMeals.indexOf(meal) > -1
             ) || 'lunch'
-      const today = dateInputString()
-      const orderDateLabel = dateLabel(
-        this.orderDate || today,
-        today
-      )
-      const orderTargetText = `${
-        orderDateLabel === '今天' ? '' : orderDateLabel
-      }${MEAL_TEXT[orderMeal] || '午餐'}`
+      const orderTargetText = recipeOrderTarget(
+        this.orderDate,
+        orderMeal
+      ).text
       const soldOut = dish.status === 'soldout' || dish.stock === 0
       this.setData({
         dish,
@@ -232,13 +267,39 @@ Page({
         canOrder: !soldOut && dish.status !== 'off',
         orderBlockedText:
           dish.status === 'off' ? '已下架' : soldOut ? '今天卖完了' : '',
-        loading: false
+        loading: false,
+        // 菜品信息刷新后旧海报（旧价格/做法）作废
+        posterPath: ''
       })
-      this.loadRelated(dish)
+      this.loadRelated(dish, seq)
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
+      const message = String((e && e.message) || '加载失败').slice(0, 40)
+      if (hadDish) {
+        // 刷新失败保留当前内容；菜品被删除时提示后返回上一页
+        wx.showToast({
+          title: message === '这道菜已被删除' ? message : '刷新失败，稍后再试',
+          icon: 'none'
+        })
+        if (message === '这道菜已被删除') {
+          wx.navigateBack({
+            delta: 1,
+            fail: () => {
+              this.setData({
+                dish: null,
+                loading: false,
+                error: '这道菜已被删除'
+              })
+            }
+          })
+        }
+        return
+      }
       this.setData({
         loading: false,
-        error: String((e && e.message) || '加载失败').slice(0, 40)
+        error: message
       })
     }
   },
@@ -476,9 +537,12 @@ Page({
     })
   },
 
-  async loadRelated(dish: any) {
+  async loadRelated(dish: any, seq: number) {
     try {
       const dishes = await getDishes()
+      if (seq !== this._loadSeq) {
+        return
+      }
       const relatedDishes = (dishes || [])
         .filter(
           item =>
@@ -519,7 +583,14 @@ Page({
 
   onEdit() {
     if (this.data.isAdmin && this.dishId) {
-      wx.navigateTo({ url: `/pages/dish-edit/index?id=${this.dishId}` })
+      // 保存/删除后 dish-edit 会返回本页，onShow 时静默重载菜品
+      this._reloadOnShow = true
+      wx.navigateTo({
+        url: `/pages/dish-edit/index?id=${this.dishId}`,
+        fail: () => {
+          this._reloadOnShow = false
+        }
+      })
     }
   },
 
@@ -535,7 +606,7 @@ Page({
     })
   },
 
-  onOrderDish() {
+  async onOrderDish() {
     const dish = this.data.dish
     if (!dish) {
       return
@@ -547,7 +618,34 @@ Page({
       })
       return
     }
-    this.setData({ skuDish: dish, skuVisible: true })
+    if (this._orderChecking) {
+      return
+    }
+    this._orderChecking = true
+    const slot = this.currentOrderSlot()
+    let menu: any = null
+    try {
+      menu = await getMenuForDate(slot.date, slot.meal)
+    } catch (e) {
+      // 菜单读取失败不拦，结算和服务端仍会校验
+      menu = null
+    }
+    this._orderChecking = false
+    const blocked = recipeMenuBlockedReason(
+      String(dish.id || this.dishId),
+      menu
+    )
+    if (blocked) {
+      wx.showToast({ title: blocked, icon: 'none' })
+      return
+    }
+    if (!this.data.dish || !this.data.canOrder) {
+      return
+    }
+    if (slot.text !== this.data.orderTargetText) {
+      this.setData({ orderTargetText: slot.text })
+    }
+    this.setData({ skuDish: this.data.dish, skuVisible: true })
   },
 
   onSkuClose() {
@@ -567,21 +665,18 @@ Page({
       })
       return
     }
-    const today = dateInputString()
-    const max = new Date()
-    max.setDate(max.getDate() + 7)
-    const maxDate = dateInputString(max)
-    const orderDate =
-      this.orderDate && this.orderDate >= today && this.orderDate <= maxDate
-        ? this.orderDate
-        : today
+    const slot = this.currentOrderSlot()
     const requested = clampLineQty(line.qty)
     const added = cart.add({
       ...line,
-      meal: this.data.orderMeal,
-      date: orderDate
+      meal: slot.meal,
+      date: slot.date
     })
-    this.setData({ skuVisible: false })
+    const patch: Record<string, any> = { skuVisible: false }
+    if (slot.text !== this.data.orderTargetText) {
+      patch.orderTargetText = slot.text
+    }
+    this.setData(patch)
     wx.showToast({
       title:
         added < requested
