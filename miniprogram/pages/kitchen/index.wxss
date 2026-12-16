@@ -78,6 +78,10 @@
   color: #FFFFFF;
 }
 
+.notify-btn.rest.disabled {
+  opacity: 0.6;
+}
+
 .notify-hint {
   color: #5C5C5C;
   font-size: 22rpx;

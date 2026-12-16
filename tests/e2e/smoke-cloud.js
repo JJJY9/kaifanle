@@ -1752,6 +1752,52 @@ async function run() {
   assert.strictEqual(res.data.cancelReason, '今天太忙了')
   assert.strictEqual(res.data.cancelledBy, 'admin')
 
+  // 评价反馈与拒单原因按码点截断：60 个 emoji 只留 50 个且不切断代理对
+  const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  ensure('orders').set('emoji-smoke-completed', {
+    _id: 'emoji-smoke-completed',
+    _openid: 'girl-openid',
+    status: 'completed',
+    items: [],
+    timeline: [],
+    createdAt: Date.now()
+  })
+  res = await call(
+    'rateOrder',
+    {
+      id: 'emoji-smoke-completed',
+      rating: 3,
+      feedback: '😀'.repeat(60)
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, true, String(res.error))
+  assert.strictEqual(Array.from(res.data.feedback).length, 50)
+  assert.strictEqual(loneSurrogate.test(res.data.feedback), false)
+  ensure('orders').delete('emoji-smoke-completed')
+
+  ensure('orders').set('emoji-smoke-pending', {
+    _id: 'emoji-smoke-pending',
+    _openid: 'girl-openid',
+    status: 'pending',
+    items: [],
+    timeline: [],
+    createdAt: Date.now()
+  })
+  res = await call(
+    'updateOrderStatus',
+    {
+      id: 'emoji-smoke-pending',
+      status: 'cancelled',
+      reason: '😀'.repeat(60)
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(Array.from(res.data.cancelReason).length, 50)
+  assert.strictEqual(loneSurrogate.test(res.data.cancelReason), false)
+  ensure('orders').delete('emoji-smoke-pending')
+
   // 编辑菜品时库存按基线差量处理，不覆盖下单已扣的库存
   res = await call(
     'saveDish',

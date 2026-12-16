@@ -43,6 +43,14 @@ const PROFILE_KEY = 'kfl_profile_v1'
 const COUPONS_KEY = 'kfl_coupons_v1'
 const MENUS_KEY = 'kfl_menus_v1'
 
+// 与云函数 updateOrderStatus 的状态流转白名单保持同一口径
+const ALLOWED_TRANSITIONS: Record<string, OrderStatus[]> = {
+  pending: ['accepted', 'cancelled'],
+  accepted: ['cooking', 'cancelled'],
+  cooking: ['ready'],
+  ready: ['completed']
+}
+
 const DEFAULT_BUSINESS: Business = {
   breakfast: { open: true, deadline: '09:30' },
   lunch: { open: true, deadline: '12:00' },
@@ -1371,11 +1379,13 @@ export async function acceptPendingOrders(): Promise<{
   )
   targets.forEach(order => {
     order.status = 'accepted'
-    order.timeline.push({
-      status: 'accepted',
-      title: STATUS_STEP_TEXT.accepted,
-      time: Date.now()
-    })
+    order.timeline = (Array.isArray(order.timeline) ? order.timeline : []).concat([
+      {
+        status: 'accepted',
+        title: STATUS_STEP_TEXT.accepted,
+        time: Date.now()
+      }
+    ])
   })
   saveOrders()
   return { done: targets.length, total: targets.length }
@@ -1559,12 +1569,14 @@ export async function updateOrderNote(
   const orders = loadOrders()
   const order = orders.find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (['pending', 'accepted'].indexOf(order.status) === -1) {
     throw new Error('开火后就不能改备注啦')
   }
-  order.note = String(note || '').trim().slice(0, 100)
+  order.note = Array.from(String(note || '').trim())
+    .slice(0, 100)
+    .join('')
   order.noteUpdatedAt = Date.now()
   saveOrders()
   return { ...order }
@@ -1727,7 +1739,7 @@ export async function rateOrder(
   const orders = loadOrders()
   const order = orders.find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (order.status !== 'completed') {
     throw new Error('吃完才能评价哦')
@@ -1735,7 +1747,9 @@ export async function rateOrder(
   if ([1, 2, 3].indexOf(Number(rating)) === -1) {
     throw new Error('评价不太对')
   }
-  const feedbackText = String(feedback || '').trim().slice(0, 50)
+  const feedbackText = Array.from(String(feedback || '').trim())
+    .slice(0, 50)
+    .join('')
   const allowed = ['好吃', '分量足', '准时', '有点辣', '下次还想吃']
   const ratingTags: string[] = []
   ;(Array.isArray(tags) ? tags : []).forEach(tag => {
@@ -1837,20 +1851,28 @@ export async function updateOrderStatus(
   const orders = loadOrders()
   const order = orders.find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
+  }
+  const allowed = ALLOWED_TRANSITIONS[order.status] || []
+  if (allowed.indexOf(status) === -1) {
+    throw new Error('当前状态不能变更为 ' + status)
   }
   const cancellableBefore =
     order.status === 'pending' || order.status === 'accepted'
   order.status = status
   if (status === 'cancelled') {
-    order.cancelReason = String(reason || '').trim().slice(0, 50)
+    order.cancelReason = Array.from(String(reason || '').trim())
+      .slice(0, 50)
+      .join('')
     order.cancelledBy = 'admin'
   }
-  order.timeline.push({
-    status,
-    title: STATUS_STEP_TEXT[status],
-    time: Date.now()
-  })
+  order.timeline = (Array.isArray(order.timeline) ? order.timeline : []).concat([
+    {
+      status,
+      title: STATUS_STEP_TEXT[status],
+      time: Date.now()
+    }
+  ])
   if (status === 'cancelled' && cancellableBefore) {
     for (const item of order.items as any[]) {
       if (!item.stockDeducted) {

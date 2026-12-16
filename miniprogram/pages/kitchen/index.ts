@@ -188,6 +188,7 @@ Page({
     stats: null as any,
     loading: true,
     todayClosed: false,
+    restToggling: false,
     lowStockThreshold: 3,
     dailyGoal: 0,
     goalPercent: 0,
@@ -806,16 +807,24 @@ Page({
     if (this.data.acceptingAll || !this.data.pendingCount) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '全部接单？',
-      content: `把今天 ${this.data.pendingCount} 单待接单标记为已接单`,
-      confirmText: '接单',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    // 确认框弹出前先占锁：连点不会弹两个框，也不会和批量开火/出锅同时跑
+    this.setData({ acceptingAll: true })
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '全部接单？',
+        content: `把今天 ${this.data.pendingCount} 单待接单标记为已接单`,
+        confirmText: '接单',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      this.setData({ acceptingAll: false })
       return
     }
-    this.setData({ acceptingAll: true })
+    if (!res || !res.confirm) {
+      this.setData({ acceptingAll: false })
+      return
+    }
     try {
       const result = await acceptPendingOrders()
       wx.showToast({
@@ -834,28 +843,39 @@ Page({
   },
 
   async onToggleTodayClosed() {
-    if (this._restToggling) {
+    if (this._restToggling || this.data.restToggling) {
       return
     }
     const next = !this.data.todayClosed
-    const res: any = await wx.showModal({
-      title: next ? '今天休息？' : '恢复营业？',
-      content: next
-        ? '今天所有餐次都会停止接单，已下的订单不受影响'
-        : '今天恢复接单，按原来的营业时间',
-      confirmText: next ? '休息' : '营业',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    this._restToggling = true
+    this.setData({ restToggling: true })
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: next ? '今天休息？' : '恢复营业？',
+        content: next
+          ? '今天所有餐次都会停止接单，已下的订单不受影响'
+          : '今天恢复接单，按原来的营业时间',
+        confirmText: next ? '休息' : '营业',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      this._restToggling = false
+      this.setData({ restToggling: false })
       return
     }
-    this._restToggling = true
+    if (!res || !res.confirm) {
+      this._restToggling = false
+      this.setData({ restToggling: false })
+      return
+    }
     try {
       const business = await getBusiness()
       const today = dateInputString()
-      const closedDates = (business.closedDates || []).filter(
-        date => date !== today
-      )
+      const closedDates = (Array.isArray(business.closedDates)
+        ? business.closedDates
+        : []
+      ).filter(date => date !== today)
       if (next) {
         closedDates.push(today)
       }
@@ -875,6 +895,7 @@ Page({
       })
     } finally {
       this._restToggling = false
+      this.setData({ restToggling: false })
     }
   },
 
@@ -882,10 +903,11 @@ Page({
     if (this.data.busyId) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const status = e.currentTarget.dataset.status as OrderStatus
+    const dataset = (e && e.currentTarget && e.currentTarget.dataset) || {}
+    const id = dataset.id
+    const status = dataset.status as OrderStatus
     const next = NEXT_STATUS[status]
-    if (!next) {
+    if (!id || !next) {
       return
     }
     this.setData({ busyId: id })
@@ -907,7 +929,10 @@ Page({
     if (this.data.batchAdvancing) {
       return
     }
-    const status = String(e.currentTarget.dataset.status || '')
+    const status = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.status) || '')
+    if (status !== 'cooking' && status !== 'ready' && status !== 'completed') {
+      return
+    }
     const expected =
       status === 'ready' ? 'cooking' : status === 'completed' ? 'ready' : 'accepted'
     const next =
@@ -935,28 +960,39 @@ Page({
       })
       return
     }
-    const confirm: any = await wx.showModal({
-      title: `全部${action}？`,
-      content: `今天的 ${targets.length} 单会一起变成「${nextText}」。`,
-      confirmText: action,
-      cancelText: '算了'
-    })
-    if (!confirm.confirm) {
+    // 确认框弹出前先占锁，避免连点弹两个框或与其它批量操作并发
+    this.setData({ batchAdvancing: true })
+    let confirm: any
+    try {
+      confirm = await wx.showModal({
+        title: `全部${action}？`,
+        content: `今天的 ${targets.length} 单会一起变成「${nextText}」。`,
+        confirmText: action,
+        cancelText: '算了'
+      })
+    } catch (e) {
+      this.setData({ batchAdvancing: false })
       return
     }
-    this.setData({ batchAdvancing: true })
+    if (!confirm || !confirm.confirm) {
+      this.setData({ batchAdvancing: false })
+      return
+    }
     let done = 0
     let failed = 0
-    for (const order of targets) {
-      try {
-        await updateOrderStatus(order.id, next as OrderStatus)
-        done++
-      } catch (err) {
-        failed++
+    try {
+      for (const order of targets) {
+        try {
+          await updateOrderStatus(order.id, next as OrderStatus)
+          done++
+        } catch (err) {
+          failed++
+        }
       }
+      await this.load()
+    } finally {
+      this.setData({ batchAdvancing: false })
     }
-    await this.load()
-    this.setData({ batchAdvancing: false })
     wx.showToast({
       title: failed
         ? `${action} ${done} 单，${failed} 单失败`
@@ -969,22 +1005,34 @@ Page({
     if (this.data.busyId) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '拒掉这一单？',
-      editable: true,
-      content: '',
-      placeholderText: '为什么拒单？她能看见（选填）',
-      confirmText: '拒单',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    const dataset = (e && e.currentTarget && e.currentTarget.dataset) || {}
+    const id = dataset.id
+    if (!id) {
       return
     }
-    const reason = String(res.content || '')
-      .trim()
-      .slice(0, 50)
+    // 弹框前先占住 busyId：连点不会弹两个框，期间其它订单操作一并拦住
     this.setData({ busyId: id })
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '拒掉这一单？',
+        editable: true,
+        content: '',
+        placeholderText: '为什么拒单？她能看见（选填）',
+        confirmText: '拒单',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      this.setData({ busyId: '' })
+      return
+    }
+    if (!res || !res.confirm) {
+      this.setData({ busyId: '' })
+      return
+    }
+    const reason = Array.from(String(res.content || '').trim())
+      .slice(0, 50)
+      .join('')
     try {
       await updateOrderStatus(id, 'cancelled', reason)
       await this.load()

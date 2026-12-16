@@ -3850,7 +3850,9 @@ async function rateOrder(payload, openid) {
   if ([1, 2, 3].indexOf(rating) === -1) {
     throw new Error('评价不太对')
   }
-  const feedback = String(payload.feedback || '').trim().slice(0, 50)
+  const feedback = Array.from(String(payload.feedback || '').trim())
+    .slice(0, 50)
+    .join('')
   await checkContentSafety(openid, feedback)
   const tags = []
   ;(Array.isArray(payload.tags) ? payload.tags : []).forEach(tag => {
@@ -4010,8 +4012,8 @@ async function restoreStock(order) {
 
 async function updateOrderStatus(payload, openid) {
   await requireAdmin(openid)
-  const id = payload.id
-  const status = payload.status
+  const id = payload && payload.id
+  const status = payload && payload.status
   if (!id || !status) {
     throw new Error('参数不完整')
   }
@@ -4031,7 +4033,9 @@ async function updateOrderStatus(payload, openid) {
     order.status === 'pending' || order.status === 'accepted'
   const cancelReason =
     status === 'cancelled' && cancellableBefore
-      ? String(payload.reason || '').trim().slice(0, 50)
+      ? Array.from(String(payload.reason || '').trim())
+          .slice(0, 50)
+          .join('')
       : ''
   if (cancelReason) {
     await checkContentSafety(openid, cancelReason)
