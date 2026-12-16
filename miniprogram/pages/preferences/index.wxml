@@ -20,7 +20,7 @@
         <text class="label">忌口</text>
         <input
           class="input"
-          placeholder="逗号分隔，如：香菜，葱"
+          placeholder="逗号分隔，每项最多 8 字，如：香菜，葱"
           value="{{dislikesText}}"
           bindinput="onDislikes"
         />
@@ -29,7 +29,7 @@
         <text class="label">口味</text>
         <input
           class="input"
-          placeholder="逗号分隔，如：微辣，少盐"
+          placeholder="逗号分隔，每项最多 8 字，如：微辣，少盐"
           value="{{tastesText}}"
           bindinput="onTastes"
         />

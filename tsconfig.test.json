@@ -35,6 +35,8 @@
     "miniprogram/utils/recipe-list-view.ts",
     "miniprogram/utils/template-view.ts",
     "miniprogram/utils/coupon-view.ts",
+    "miniprogram/utils/profile-view.ts",
+    "miniprogram/utils/preferences-view.ts",
     "miniprogram/utils/dish-templates.ts",
     "miniprogram/utils/dish-bank.ts",
     "miniprogram/utils/dish-art-map.ts",

@@ -1,41 +1,16 @@
 import { getMe, getMyStats, initDb, getCoupons } from '../../services/api'
 import { USE_CLOUD } from '../../config'
-import { formatTime } from '../../utils/format'
 import { favorites } from '../../store/favorites'
 import { syncEatenFromCloud } from '../../store/eaten'
+import {
+  EMPTY_PROFILE_STATS,
+  countMyCoupons,
+  formatErrorLogs,
+  formatSyncTime,
+  normalizeStatsView
+} from '../../utils/profile-view'
 
 const LAST_SYNC_KEY = 'kfl_last_sync_v1'
-
-function formatSyncTime(at: number): string {
-  if (!at) {
-    return ''
-  }
-  const from = new Date(at)
-  if (!isFinite(from.getTime())) {
-    return ''
-  }
-  const now = new Date()
-  const todayStart = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  ).getTime()
-  const fromStart = new Date(
-    from.getFullYear(),
-    from.getMonth(),
-    from.getDate()
-  ).getTime()
-  const days = Math.round((todayStart - fromStart) / 86400000)
-  const hh = String(from.getHours()).padStart(2, '0')
-  const mm = String(from.getMinutes()).padStart(2, '0')
-  if (days <= 0) {
-    return `今天 ${hh}:${mm}`
-  }
-  if (days === 1) {
-    return `昨天 ${hh}:${mm}`
-  }
-  return `${days} 天前`
-}
 
 Page({
   data: {
@@ -44,12 +19,7 @@ Page({
       motto: '今天也要好好吃饭',
       char: '饭'
     },
-    stats: {
-      month: 0,
-      total: 0,
-      monthSpend: 0,
-      favorite: '还没点过'
-    },
+    stats: { ...EMPTY_PROFILE_STATS },
     cloudMode: USE_CLOUD,
     isAdmin: !USE_CLOUD,
     initialized: !USE_CLOUD,
@@ -57,6 +27,11 @@ Page({
     entries: [] as any[],
     lastSyncText: ''
   },
+
+  _loadSeq: 0,
+  _loadedOnce: false,
+  _actionBusy: false,
+  _syncing: false,
 
   onLoad() {
     this.setData({
@@ -201,38 +176,39 @@ Page({
   },
 
   async loadMe() {
+    const seq = ++this._loadSeq
     try {
       const [me, myStats, coupons] = await Promise.all([
         getMe(),
         getMyStats().catch(() => null),
         getCoupons().catch(() => [])
       ])
-      const couponCount = (coupons || []).filter(
-        coupon =>
-          coupon.owner === me.openid &&
-          coupon.status === 'unused' &&
-          (!coupon.expiresAt || Number(coupon.expiresAt) >= Date.now())
-      ).length
-
+      if (seq !== this._loadSeq) {
+        return
+      }
+      this._loadedOnce = true
+      const couponCount = countMyCoupons(coupons, me.openid)
       this.setData({
         isAdmin: me.isAdmin,
         initialized: me.initialized,
         openid: me.openid,
-        stats: {
-          month: myStats ? myStats.month : 0,
-          total: myStats ? myStats.total : 0,
-          monthSpend: myStats ? myStats.monthSpend : 0,
-          favorite: myStats ? myStats.favorite : '还没点过'
-        },
+        stats: normalizeStatsView(myStats, this.data.stats),
         entries: this.buildEntries(me.isAdmin, me.initialized, couponCount)
       })
     } catch (e) {
+      if (seq !== this._loadSeq) {
+        return
+      }
+      // 已经成功加载过时，一次网络抖动不该把厨房端入口和统计清掉
+      if (this._loadedOnce) {
+        return
+      }
       // 云环境还没连上时，云模式下按「未初始化」处理；演示模式保持可用
       this.setData({
         isAdmin: !USE_CLOUD,
         initialized: !USE_CLOUD,
         openid: '',
-        stats: { month: 0, total: 0, monthSpend: 0, favorite: '还没点过' },
+        stats: { ...EMPTY_PROFILE_STATS },
         entries: this.buildEntries(!USE_CLOUD, !USE_CLOUD)
       })
     }
@@ -277,13 +253,24 @@ Page({
     }
 
     if (key === 'init') {
-      const res: any = await wx.showModal({
-        title: '初始化云数据库？',
-        content: '会写入默认菜单，并把当前账号设为管理员。只需执行一次。',
-        confirmText: '初始化',
-        cancelText: '再等等'
-      })
-      if (!res.confirm) {
+      if (this._actionBusy) {
+        return
+      }
+      this._actionBusy = true
+      let confirmed = false
+      try {
+        const res: any = await wx.showModal({
+          title: '初始化云数据库？',
+          content: '会写入默认菜单，并把当前账号设为管理员。只需执行一次。',
+          confirmText: '初始化',
+          cancelText: '再等等'
+        })
+        confirmed = Boolean(res && res.confirm)
+      } catch (err) {
+        confirmed = false
+      }
+      if (!confirmed) {
+        this._actionBusy = false
         return
       }
       wx.showLoading({ title: '初始化中…' })
@@ -298,41 +285,42 @@ Page({
           title: String((err && err.message) || '初始化失败').slice(0, 40),
           icon: 'none'
         })
+      } finally {
+        this._actionBusy = false
       }
       return
     }
 
     if (key === 'openid') {
-      if (this.data.openid) {
-        wx.setClipboardData({ data: this.data.openid })
+      if (!this.data.openid) {
+        wx.showToast({ title: '还没连上云环境，稍后再试', icon: 'none' })
+        return
       }
+      wx.setClipboardData({ data: this.data.openid })
       return
     }
 
     if (key === 'logs') {
-      let logs: any[] = []
+      let logs: any = []
       try {
-        logs = wx.getStorageSync('kfl_error_log') || []
+        logs = wx.getStorageSync('kfl_error_log')
       } catch (e) {
         logs = []
       }
-      if (!logs.length) {
+      const text = formatErrorLogs(logs, Date.now())
+      if (!text) {
         wx.showToast({ title: '没有报错记录，一切正常', icon: 'none' })
         return
       }
-      const text = logs
-        .map(
-          log =>
-            `${formatTime(Number(log.time) || Date.now())} ${String(
-              log.msg || ''
-            )}`
-        )
-        .join('\n')
       wx.setClipboardData({ data: text })
       return
     }
 
     if (key === 'sync') {
+      if (this._syncing) {
+        return
+      }
+      this._syncing = true
       wx.showLoading({ title: '同步中…' })
       try {
         const [favChanged, eatenChanged] = await Promise.all([
@@ -354,6 +342,8 @@ Page({
       } catch (err: any) {
         wx.hideLoading()
         wx.showToast({ title: '同步失败，稍后再试', icon: 'none' })
+      } finally {
+        this._syncing = false
       }
       return
     }
@@ -369,12 +359,16 @@ Page({
     }
 
     if (key === 'about') {
-      wx.showModal({
-        title: '开饭咯 v0.2.0',
-        content: '一个只有一口锅的私厨点单小程序。她点单，你掌勺。',
-        showCancel: false,
-        confirmText: '好嘞'
-      })
+      try {
+        await wx.showModal({
+          title: '开饭咯 v0.2.0',
+          content: '一个只有一口锅的私厨点单小程序。她点单，你掌勺。',
+          showCancel: false,
+          confirmText: '好嘞'
+        })
+      } catch (err) {
+        // 弹窗被系统打断时不处理
+      }
       return
     }
 

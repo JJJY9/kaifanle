@@ -1,68 +1,11 @@
 import { getMyProfile, saveMyProfile } from '../../services/api'
 import { dateInputString } from '../../utils/format'
 import { backAfter } from '../../utils/nav'
-
-function splitList(text: string): string[] {
-  const seen: Record<string, boolean> = {}
-  return String(text || '')
-    .split(/[,，、\s]+/)
-    .map(item => item.trim())
-    .filter(item => {
-      if (!item || seen[item]) {
-        return false
-      }
-      seen[item] = true
-      return true
-    })
-    .slice(0, 8)
-}
-
-function occurrencesUntil(dateKey: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
-    return null
-  }
-  const today = new Date(Date.now() + 8 * 60 * 60 * 1000)
-  const todayUtc = Date.UTC(
-    today.getUTCFullYear(),
-    today.getUTCMonth(),
-    today.getUTCDate()
-  )
-  const parts = dateKey.split('-').map(Number)
-  const occurrence = (year: number) => {
-    const lastDay = new Date(Date.UTC(year, parts[1], 0)).getUTCDate()
-    return Date.UTC(year, parts[1] - 1, Math.min(parts[2], lastDay))
-  }
-  let next = occurrence(today.getUTCFullYear())
-  if (next < todayUtc) {
-    next = occurrence(today.getUTCFullYear() + 1)
-  }
-  return Math.round((next - todayUtc) / (24 * 60 * 60 * 1000))
-}
-
-function relativeText(dateKey: string): string {
-  const days = occurrencesUntil(dateKey)
-  if (days === null) {
-    return ''
-  }
-  return days === 0 ? '今天' : days === 1 ? '明天' : `还有 ${days} 天`
-}
-
-function buildSpecialHint(birthday: string, anniversary: string): string {
-  const parts: string[] = []
-  if (birthday) {
-    const text = relativeText(birthday)
-    if (text) {
-      parts.push(`生日${text}`)
-    }
-  }
-  if (anniversary) {
-    const text = relativeText(anniversary)
-    if (text) {
-      parts.push(`纪念日${text}`)
-    }
-  }
-  return parts.join('，')
-}
+import {
+  buildProfileForm,
+  buildSpecialHint,
+  splitProfileList
+} from '../../utils/preferences-view'
 
 Page({
   data: {
@@ -79,30 +22,37 @@ Page({
   },
 
   _loaded: false,
+  _loadSeq: 0,
 
   onLoad() {
     this.load()
   },
 
+  onShow() {
+    const today = dateInputString()
+    if (today !== this.data.today) {
+      this.setData({ today })
+    }
+  },
+
   async load() {
+    const seq = ++this._loadSeq
     this.setData({ loading: true, loadFailed: false })
     try {
       const profile = await getMyProfile()
+      if (seq !== this._loadSeq) {
+        return
+      }
       this._loaded = true
       this.setData({
-        dislikesText: profile.dislikes.join('，'),
-        tastesText: profile.tastes.join('，'),
-        address: profile.address,
-        birthday: profile.birthday || '',
-        anniversary: profile.anniversary || '',
-        specialHint: buildSpecialHint(
-          profile.birthday || '',
-          profile.anniversary || ''
-        ),
+        ...buildProfileForm(profile, Date.now()),
         loading: false,
         loadFailed: false
       })
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
       this._loaded = false
       this.setData({ loading: false, loadFailed: true })
       wx.showToast({
@@ -132,7 +82,7 @@ Page({
     const birthday = String(e.detail.value || '')
     this.setData({
       birthday,
-      specialHint: buildSpecialHint(birthday, this.data.anniversary)
+      specialHint: buildSpecialHint(birthday, this.data.anniversary, Date.now())
     })
   },
 
@@ -140,21 +90,21 @@ Page({
     const anniversary = String(e.detail.value || '')
     this.setData({
       anniversary,
-      specialHint: buildSpecialHint(this.data.birthday, anniversary)
+      specialHint: buildSpecialHint(this.data.birthday, anniversary, Date.now())
     })
   },
 
   onClearBirthday() {
     this.setData({
       birthday: '',
-      specialHint: buildSpecialHint('', this.data.anniversary)
+      specialHint: buildSpecialHint('', this.data.anniversary, Date.now())
     })
   },
 
   onClearAnniversary() {
     this.setData({
       anniversary: '',
-      specialHint: buildSpecialHint(this.data.birthday, '')
+      specialHint: buildSpecialHint(this.data.birthday, '', Date.now())
     })
   },
 
@@ -167,14 +117,16 @@ Page({
       return
     }
     this.setData({ saving: true })
+    let saved = false
     try {
       await saveMyProfile({
-        dislikes: splitList(this.data.dislikesText),
-        tastes: splitList(this.data.tastesText),
+        dislikes: splitProfileList(this.data.dislikesText),
+        tastes: splitProfileList(this.data.tastesText),
         address: this.data.address.trim().slice(0, 60),
         birthday: this.data.birthday,
         anniversary: this.data.anniversary
       })
+      saved = true
       wx.showToast({ title: '已保存', icon: 'none' })
       backAfter(500)
     } catch (e: any) {
@@ -183,7 +135,10 @@ Page({
         icon: 'none'
       })
     } finally {
-      this.setData({ saving: false })
+      // 保存成功后保持锁住直到底部延迟返回生效，防止窗口内连点重复提交
+      if (!saved) {
+        this.setData({ saving: false })
+      }
     }
   }
 })
