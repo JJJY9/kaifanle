@@ -467,6 +467,26 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.12 WXML 模板表达式 {{ }} 引用的顶层标识符必须在同目录 TS 的 data / properties /
+//      setData 字面量 / 对象赋值里定义过（或为 wx:for 作用域变量），
+//      否则拼错字段名或删字段漏改模板时页面静默渲染为空。
+const wxmlData = require('./wxml-data')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const tsFile = file.replace(/\.wxml$/, '.ts')
+  if (!fs.existsSync(tsFile)) {
+    errors.push(`${rel}: 缺少同目录 TS 文件`)
+    continue
+  }
+  const problems = wxmlData.checkWxmlData(
+    fs.readFileSync(file, 'utf8'),
+    fs.readFileSync(tsFile, 'utf8')
+  )
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
