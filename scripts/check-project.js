@@ -155,6 +155,22 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   checkWxml(file)
 }
 
+// 5.5 WXML 与 TS 静态一致性：事件处理函数必须定义、wx:for 必须带 wx:key
+const wxmlRefs = require('./wxml-refs')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const tsPath = file.replace(/\.wxml$/, '.ts')
+  if (!fs.existsSync(tsPath)) {
+    continue
+  }
+  const problems = wxmlRefs.checkWxmlRefs(
+    fs.readFileSync(file, 'utf8'),
+    fs.readFileSync(tsPath, 'utf8')
+  )
+  for (const problem of problems) {
+    errors.push(`${path.relative(ROOT, file)}: ${problem}`)
+  }
+}
+
 // 6. 简单的未使用文件提示
 const referenced = new Set()
 for (const page of appJson.pages || []) referenced.add(page)
