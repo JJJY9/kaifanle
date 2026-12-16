@@ -8,6 +8,7 @@ import {
   normalizeCategoryName,
   parseBusinessNumber,
   sanitizeCategoryList,
+  sanitizeDeadline,
   sanitizeTemplateList
 } from '../miniprogram/utils/admin-config'
 import type { MenuTemplate } from '../miniprogram/services/types'
@@ -232,4 +233,19 @@ test('sanitizeCategoryList：畸形分类数据清洗、去重与非法颜色回
     { id: 'c3', name: '小炒', color: DEFAULT_CATEGORY_COLOR },
     { id: 'c4', name: '汤羹', color: '#2D9CFF' }
   ])
+})
+
+test('sanitizeDeadline：只接受 00:00-23:59 的合法 HH:mm，其余回落默认', () => {
+  assert.equal(sanitizeDeadline('00:00', '12:00'), '00:00')
+  assert.equal(sanitizeDeadline('09:30', '12:00'), '09:30')
+  assert.equal(sanitizeDeadline('23:59', '12:00'), '23:59')
+  assert.equal(sanitizeDeadline('24:00', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline('25:61', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline('23:60', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline('9:30', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline(' 09:30 ', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline('', '12:00'), '12:00')
+  assert.equal(sanitizeDeadline(null, '12:00'), '12:00')
+  assert.equal(sanitizeDeadline(undefined, '12:00'), '12:00')
+  assert.equal(sanitizeDeadline(1230, '12:00'), '12:00')
 })

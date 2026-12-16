@@ -31,6 +31,13 @@ export function parseBusinessNumber(
   return { ok: true, value }
 }
 
+// 截单时间必须是合法 HH:mm（00:00-23:59）。只校验两位数字会让 25:61 这类
+// 损坏数据通过，页面按 hour*60+minute 比较后该餐次永远不截单
+export function sanitizeDeadline(value: any, fallback: string): string {
+  const text = String(value === undefined || value === null ? '' : value)
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : fallback
+}
+
 // 营业设置页只展示「今天起 8 天」的休息日开关。保存时合并：
 // 窗口内的按开关取值；窗口外已经过去的日期丢弃，窗口外的未来休息日保留，
 // 避免改其他设置时把之前设好的远期休息日悄悄删掉

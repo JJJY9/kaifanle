@@ -143,3 +143,16 @@ test('demo updateBusiness：保存也走规范化、校验公告日期并保留�
   assert.equal(Boolean(caught), true)
   assert.equal(/公告开始日期不能晚于截止日期/.test(String(caught.message)), true)
 })
+
+test('demo updateBusiness：截单时间必须是合法 HH:mm，25:61 这类值回落默认', async () => {
+  clearBusiness()
+  const demo = freshDemo()
+  const saved = await demo.updateBusiness({
+    breakfast: { open: true, deadline: '24:00' },
+    lunch: { open: true, deadline: '25:61' },
+    dinner: { open: true, deadline: '23:59' }
+  } as any)
+  assert.deepEqual(saved.breakfast, { open: true, deadline: '09:30' })
+  assert.deepEqual(saved.lunch, { open: true, deadline: '12:00' })
+  assert.deepEqual(saved.dinner, { open: true, deadline: '23:59' })
+})

@@ -565,8 +565,11 @@ function normalizeBusiness(value) {
   for (const meal of MEALS) {
     const item =
       source[meal] && typeof source[meal] === 'object' ? source[meal] : {}
-    const deadline = /^\d{2}:\d{2}$/.test(item.deadline || '')
-      ? item.deadline
+    // 严格 HH:mm（00:00-23:59）：只匹配两位数字会把 25:61 这类值存进截单时间，
+    // 客户端按 hour*60+minute 比较后该餐次永远不截单
+    const deadlineText = String(item.deadline || '')
+    const deadline = /^([01]\d|2[0-3]):[0-5]\d$/.test(deadlineText)
+      ? deadlineText
       : DEFAULT_BUSINESS[meal].deadline
     result[meal] = {
       open: item.open !== false,
@@ -2735,7 +2738,9 @@ async function getDishes(openid) {
     .orderBy('sort', 'asc')
     .limit(1000)
     .get()
-  const admin = await isAdminOpenid(openid).catch(() => false)
+  // 管理员身份读失败时不能当成普通顾客静默降级：降级后菜品不带 cost，
+  // 管理端编辑页会按空成本保存，把真实成本冲成 0
+  const admin = await isAdminOpenid(openid)
   return res.data.map(dish => dishView(dish, admin))
 }
 
@@ -2743,13 +2748,23 @@ async function getDish(id, openid) {
   if (!id) {
     return null
   }
+  let dish
   try {
     const res = await db.collection('dishes').doc(id).get()
-    const admin = await isAdminOpenid(openid).catch(() => false)
-    return dishView(res.data, admin)
+    dish = res.data
   } catch (e) {
+    // 只有菜品确实不存在才返回 null；额度和网络错误要上抛，
+    // 否则页面会把一次读取失败当成「这道菜已被删除」
+    if (isMissingDocError(e)) {
+      return null
+    }
+    throw e
+  }
+  if (!dish) {
     return null
   }
+  const admin = await isAdminOpenid(openid)
+  return dishView(dish, admin)
 }
 
 async function getMe(openid) {

@@ -31,7 +31,7 @@ import type {
 } from './types'
 import { STATUS_STEP_TEXT } from '../utils/constants'
 import { dateInputString } from '../utils/format'
-import { normalizeCategoryName } from '../utils/admin-config'
+import { normalizeCategoryName, sanitizeDeadline } from '../utils/admin-config'
 
 const ORDERS_KEY = 'kfl_orders_v1'
 const MIN_RATED_DISH_ORDERS = 2
@@ -511,9 +511,7 @@ function normalizeBusinessData(value: any): Business {
       source[meal] && typeof source[meal] === 'object' ? source[meal] : {}
     business[meal] = {
       open: item.open !== false,
-      deadline: /^\d{2}:\d{2}$/.test(item.deadline || '')
-        ? item.deadline
-        : DEFAULT_BUSINESS[meal].deadline
+      deadline: sanitizeDeadline(item.deadline, DEFAULT_BUSINESS[meal].deadline)
     }
   })
   return business as Business

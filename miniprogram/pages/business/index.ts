@@ -5,7 +5,8 @@ import { dateInputString } from '../../utils/format'
 import {
   collectClosedDates,
   mergeClosedDates,
-  parseBusinessNumber
+  parseBusinessNumber,
+  sanitizeDeadline
 } from '../../utils/admin-config'
 import { backAfter } from '../../utils/nav'
 
@@ -129,9 +130,10 @@ Page({
           business[meal.id] && typeof business[meal.id] === 'object'
             ? business[meal.id]
             : {}
-        const deadline = /^\d{2}:\d{2}$/.test(String(mealConfig.deadline || ''))
-          ? mealConfig.deadline
-          : DEFAULT_DEADLINE[meal.id]
+        const deadline = sanitizeDeadline(
+          mealConfig.deadline,
+          DEFAULT_DEADLINE[meal.id]
+        )
         return {
           id: meal.id,
           name: meal.name,
@@ -414,9 +416,10 @@ Page({
         .map(day => day.value)
     }
     this.data.mealViews.forEach(view => {
-      const deadline = /^\d{2}:\d{2}$/.test(view.deadline)
-        ? view.deadline
-        : DEFAULT_DEADLINE[view.id]
+      const deadline = sanitizeDeadline(
+        view.deadline,
+        DEFAULT_DEADLINE[view.id]
+      )
       business[view.id] = {
         open: view.open,
         deadline

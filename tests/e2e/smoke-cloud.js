@@ -4533,6 +4533,131 @@ async function run() {
   assert.ok(deletedFiles.indexOf(sharedC) > -1)
   await call('deleteDish', { id: imageDishA.data.id }, 'admin-openid')
 
+  // 公开读取与入口边界：getDish 错误语义、管理员字段不静默降级、截单时间校验、鉴权矩阵
+  // 菜品确实不存在时返回 null；缺 id 也不报错
+  res = await call('getDish', { id: 'no-such-dish-id' }, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data, null)
+  res = await call('getDish', {}, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data, null)
+  // 非缺失类读取失败要上抛，不能被当成「菜品不存在 / 已被删除」
+  const failDishDocRead = name => {
+    if (name === 'dishes') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failDishDocRead
+  }
+  beforeDocGet = failDishDocRead
+  res = await call('getDish', { id: 'd01' }, 'girl-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  // 管理员身份读失败时不静默降级成普通顾客（否则菜品没有 cost，编辑页会按空成本保存）
+  const failConfigDocRead = name => {
+    if (name === 'config') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failConfigDocRead
+  }
+  beforeDocGet = failConfigDocRead
+  res = await call('getDishes', {}, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  const failConfigAfterDishDoc = name => {
+    if (name === 'config') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failConfigAfterDishDoc
+  }
+  beforeDocGet = failConfigAfterDishDoc
+  res = await call('getDish', { id: 'd01' }, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  // 恢复正常后管理员仍拿到成本，普通顾客拿不到
+  res = await call('getDish', { id: 'd01' }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(typeof res.data.cost, 'number')
+  res = await call('getDish', { id: 'd01' }, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.cost, undefined)
+
+  // 截单时间严格校验：25:61 / 24:00 这类值回落默认，合法 HH:mm 原样保存
+  res = await call(
+    'updateBusiness',
+    {
+      breakfast: { open: true, deadline: '25:61' },
+      lunch: { open: true, deadline: '24:00' },
+      dinner: { open: true, deadline: '23:59' }
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.breakfast.deadline, '09:30')
+  assert.strictEqual(res.data.lunch.deadline, '12:00')
+  assert.strictEqual(res.data.dinner.deadline, '23:59')
+  res = await call(
+    'updateBusiness',
+    {
+      breakfast: { open: true, deadline: '23:59' },
+      lunch: { open: true, deadline: '23:59' },
+      dinner: { open: true, deadline: '23:59' }
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.breakfast.deadline, '23:59')
+
+  // 管理员专属动作：普通顾客调用一律在参数校验/写库之前被拦下
+  const adminOnlyActions = [
+    'saveCategory',
+    'moveCategory',
+    'deleteCategory',
+    'toggleDishStatus',
+    'batchUpdateDishCategory',
+    'saveDish',
+    'deleteDish',
+    'moveDish',
+    'updateOrderStatus',
+    'replyRating',
+    'acceptPendingOrders',
+    'getAllOrders',
+    'getOrdersInRange',
+    'exportData',
+    'getActiveOrders',
+    'updateBusiness',
+    'getStats',
+    'getSpecialDays',
+    'getKitchenReport',
+    'getDishSales',
+    'getStockLogs',
+    'createCoupon',
+    'deleteCoupon',
+    'getMenuTemplates',
+    'saveMenuTemplates',
+    'rollMenu',
+    'saveMenu',
+    'deleteMenu',
+    'updateWish'
+  ]
+  for (const action of adminOnlyActions) {
+    res = await call(action, {}, 'girl-openid')
+    assert.strictEqual(res.ok, false, action + ' 不应允许普通用户调用')
+    assert.ok(
+      String(res.error).indexOf('没有权限') > -1,
+      action + ': ' + res.error
+    )
+  }
+  // 未知动作返回明确错误而不是抛出到进程
+  res = await call('noSuchAction', {}, 'girl-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('未知操作') > -1)
+
   console.log(
     '云函数冒烟测试通过：初始化、菜单、菜品 CRUD、下单计价、权限、状态流转、取消订单、订单评价与回复、许愿池、营业设置、每日菜单、口味档案、今日看板、爱心券、售罄拦截、订阅消息。'
   )
