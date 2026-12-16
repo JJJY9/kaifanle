@@ -17,7 +17,7 @@ import {
 import { cart, cartLineKey } from '../../store/cart'
 import { eatenText, getLastEatenMap, syncEatenFromCloud } from '../../store/eaten'
 import { favorites } from '../../store/favorites'
-import { MEALS, STATUS_TEXT, mealName } from '../../utils/constants'
+import { MEALS } from '../../utils/constants'
 import { USE_CLOUD } from '../../config'
 import {
   currentMeal,
@@ -26,7 +26,6 @@ import {
   greeting,
   isOpenNow,
   dateInputString,
-  itemSummary,
   roundMoney
 } from '../../utils/format'
 import { MAX_LINE_QTY, addBlockedReason } from '../../utils/order-rules'
@@ -34,6 +33,13 @@ import { addOrderToCart } from '../../utils/reorder'
 import { sameDayWaitText } from '../../utils/wait'
 import { toDishCardView, toDishCardViews } from '../../utils/dish-view'
 import type { DishCardView } from '../../utils/dish-view'
+import {
+  buildActiveOrderView,
+  buildLastOrderView,
+  dishMatchesDislikes,
+  selectHero,
+  toTextList
+} from '../../utils/home-view'
 
 const LAST_MEAL_KEY = 'kfl_last_meal_v1'
 
@@ -405,13 +411,19 @@ Page({
         return
       }
       const menuActive = Boolean(menu && menu.exists)
+      const menuDishIds =
+        menu && Array.isArray(menu.dishIds) ? menu.dishIds : []
       const lastEaten = getLastEatenMap()
       const available = dishes
         .filter(
           dish =>
+            dish &&
+            typeof dish === 'object' &&
+            dish.id &&
             dish.status !== 'off' &&
+            Array.isArray(dish.meals) &&
             dish.meals.indexOf(meal) > -1 &&
-            (!menuActive || menu!.dishIds.indexOf(dish.id) > -1)
+            (!menuActive || menuDishIds.indexOf(dish.id) > -1)
         )
         .map(dish => {
           const text = eatenText(Number(lastEaten[dish.id] || 0))
@@ -692,20 +704,7 @@ Page({
   },
 
   matchesDislikes(dish: Dish): boolean {
-    const dislikes = this.data.dislikes || []
-    if (!dislikes.length) {
-      return false
-    }
-    const text = [
-      dish.name,
-      (dish.ingredients || []).join(' '),
-      (dish.allergens || []).join(' ')
-    ]
-      .join(' ')
-      .toLowerCase()
-    return dislikes.some(item =>
-      text.indexOf(String(item || '').trim().toLowerCase()) > -1
-    )
+    return dishMatchesDislikes(dish, this.data.dislikes)
   },
 
   renderSections() {
@@ -723,13 +722,13 @@ Page({
       : favoritePool
     // 辣度筛选项按当前可点菜品生成；没有辣度选项的菜按不辣算
     const levelOrder = ['不辣', '微辣', '中辣', '特辣']
+    const levelsOf = (dish: Dish): string[] => {
+      const list = toTextList(dish.spicyLevels)
+      return list.length ? list : ['不辣']
+    }
     const levels: string[] = []
     basePool.forEach(dish => {
-      const list =
-        dish.spicyLevels && dish.spicyLevels.length
-          ? dish.spicyLevels
-          : ['不辣']
-      list.forEach(level => {
+      levelsOf(dish).forEach(level => {
         if (levels.indexOf(level) === -1) {
           levels.push(level)
         }
@@ -755,20 +754,13 @@ Page({
       if (activeSpice === 'all') {
         return true
       }
-      const list =
-        dish.spicyLevels && dish.spicyLevels.length
-          ? dish.spicyLevels
-          : ['不辣']
-      return list.indexOf(activeSpice) > -1
+      return levelsOf(dish).indexOf(activeSpice) > -1
     })
     // 标签筛选项按当前菜品池生成，取出现次数最多的前 5 个
     const tagCount: Record<string, number> = {}
     spicePool.forEach(dish => {
-      ;(dish.tags || []).forEach(tag => {
-        const name = String(tag || '').trim()
-        if (name) {
-          tagCount[name] = (tagCount[name] || 0) + 1
-        }
+      toTextList(dish.tags).forEach(tag => {
+        tagCount[tag] = (tagCount[tag] || 0) + 1
       })
     })
     const tagNames = Object.keys(tagCount)
@@ -791,7 +783,7 @@ Page({
     }
     const pool = spicePool.filter(
       dish =>
-        activeTag === 'all' || (dish.tags || []).indexOf(activeTag) > -1
+        activeTag === 'all' || toTextList(dish.tags).indexOf(activeTag) > -1
     )
     const sections = this._categories
       .map(category => ({
@@ -809,31 +801,14 @@ Page({
         )
       }))
       .filter(section => section.dishes.length > 0)
-    const favoriteHero = pool.find(dish => favorites.has(dish.id))
-    const recommended = pool.filter(
-      dish =>
-        dish.isRecommended &&
-        dish.status !== 'soldout' &&
-        dish.stock !== 0
+    const pick = selectHero<Dish>(
+      pool,
+      id => favorites.has(id),
+      Math.floor(Date.now() / (24 * 60 * 60 * 1000)),
+      this.data.recommendText || '今日推荐'
     )
-    const heroCandidates = recommended.length
-      ? recommended
-      : pool.filter(dish => dish.status !== 'soldout' && dish.stock !== 0)
-    this._heroCandidates = pool.filter(
-      dish => dish.status !== 'soldout' && dish.stock !== 0
-    )
-    const rotatingHero =
-      heroCandidates.length > 0
-        ? heroCandidates[
-            Math.floor(Date.now() / (24 * 60 * 60 * 1000)) %
-              heroCandidates.length
-          ]
-        : null
-    const heroDish =
-      favoriteHero ||
-      (recommended.length === 1 ? recommended[0] : rotatingHero) ||
-      pool[0] ||
-      null
+    this._heroCandidates = pick.heroCandidates
+    const heroDish = pick.hero
     const hero = heroDish
       ? toDishCardView(heroDish, favorites.has(heroDish.id))
       : null
@@ -849,7 +824,8 @@ Page({
       emptyTitle: avoidEmpty ? '避开忌口后没有菜' : '这一餐还没开火',
       spiceFilters,
       tagFilters,
-      heroTag: favoriteHero ? '你收藏的' : this.data.recommendText || '今日推荐',
+      heroTag: pick.heroTag,
+      searchResults: this.filterDishes(this.data.keyword),
       emptyDesc:
         empty && this.data.onlyFavorites
           ? '还没有收藏，点开菜品点右上角的 ♡ 收藏'
@@ -949,58 +925,17 @@ Page({
   async loadActiveOrder() {
     try {
       const order = await getMyActiveOrder()
-      if (!order) {
+      const view = buildActiveOrderView(order, Date.now())
+      if (!view) {
+        if (this._etaTimer) {
+          clearInterval(this._etaTimer)
+          this._etaTimer = null
+        }
         this.setData({ activeOrder: null })
         return
       }
-      const totalQty = (order.items || []).reduce(
-        (sum, item) => sum + Number(item.qty || 0),
-        0
-      )
-      const messages = order.messages || []
-      const lastMessage = messages[messages.length - 1]
-      const lastMessageText = lastMessage
-        ? `${
-            lastMessage.role === 'admin' ? '掌勺人' : '她'
-          }：${String(lastMessage.content || '').slice(0, 24)}${
-            String(lastMessage.content || '').length > 24 ? '…' : ''
-          }`
-        : ''
-      const expectedRaw = String(order.expectedTime || '').trim()
-      const eta =
-        order.status === 'ready'
-          ? ''
-          : expectedRaw === '尽快'
-            ? '尽快出锅'
-            : expectedRaw
-              ? `预计 ${expectedRaw} 出锅`
-              : ''
-      const urgeUntil = order.urgedAt
-        ? Number(order.urgedAt) + 5 * 60 * 1000
-        : 0
       this.setData(
-        {
-          activeOrder: {
-            id: order.id,
-            no: order.no || '',
-            status: order.status,
-            statusText: STATUS_TEXT[order.status],
-            waitedText: sameDayWaitText(Number(order.createdAt || 0)),
-            mealText: mealName(order.meal),
-            lastMessageText,
-            expectedText: eta,
-            expectedTime: String(order.expectedTime || ''),
-            etaCountdown: '',
-            messageBadge: Math.max(0, Number(order.customerUnread) || 0),
-            urgeUntil,
-            urgeCooling: urgeUntil > Date.now(),
-            canUrge:
-              ['pending', 'accepted', 'cooking'].indexOf(order.status) > -1,
-            summary:
-              itemSummary((order.items || []).map(item => item.name)) +
-              ` · 共 ${totalQty} 份`
-          }
-        },
+        { activeOrder: view },
         () => {
           this._etaDate = dateInputString()
           this.scheduleUrgeRefresh()
@@ -1151,30 +1086,12 @@ Page({
   async loadLastOrder() {
     try {
       const order = await getLastOrder()
-      if (!order) {
-        this._lastOrderRaw = null
-        this.setData({ lastOrder: null })
-        return
-      }
-      this._lastOrderRaw = order
-      const totalQty = (order.items || []).reduce(
-        (sum, item) => sum + Number(item.qty || 0),
-        0
+      this._lastOrderRaw = order || null
+      const view = buildLastOrderView(
+        order,
+        this.data.todayDate || dateInputString()
       )
-      this.setData({
-        lastOrder: {
-          id: order.id,
-          meal: order.meal,
-          mealText: mealName(order.meal),
-          summary:
-            itemSummary((order.items || []).map(item => item.name)) +
-            ` · 共 ${totalQty} 份`,
-          dateText: dateLabel(
-            order.scheduledDate ||
-              dateInputString(new Date(order.createdAt))
-          )
-        }
-      })
+      this.setData({ lastOrder: view })
     } catch (e) {
       // 没有历史订单时保持隐藏
     }
@@ -1333,27 +1250,28 @@ Page({
     const tag = this.data.tagFilter
     const matched = availablePool.filter(dish => {
       if (spice !== 'all') {
-        const levels =
-          dish.spicyLevels && dish.spicyLevels.length
-            ? dish.spicyLevels
-            : ['不辣']
+        const levelList = toTextList(dish.spicyLevels)
+        const levels = levelList.length ? levelList : ['不辣']
         if (levels.indexOf(spice) === -1) {
           return false
         }
       }
-      if (tag !== 'all' && (dish.tags || []).indexOf(tag) === -1) {
+      if (
+        tag !== 'all' &&
+        toTextList(dish.tags).indexOf(tag) === -1
+      ) {
         return false
       }
       const category = (this._categories || []).find(
         item => item.id === dish.categoryId
       )
       const haystack = [
-        dish.name,
-        dish.desc,
+        String(dish.name || ''),
+        String(dish.desc || ''),
         category ? category.name : ''
       ]
-        .concat(dish.tags || [])
-        .concat(dish.ingredients || [])
+        .concat(toTextList(dish.tags))
+        .concat(toTextList(dish.ingredients))
         .join(' ')
         .toLowerCase()
       return haystack.indexOf(kw) > -1
@@ -1380,16 +1298,17 @@ Page({
         const category = (this._categories || []).find(
           item => item.id === dish.categoryId
         )
+        const name = String(dish.name || '')
         const haystack = [
-          dish.name,
-          dish.desc,
+          name,
+          String(dish.desc || ''),
           category ? category.name : ''
         ]
-          .concat(dish.tags || [])
-          .concat(dish.ingredients || [])
+          .concat(toTextList(dish.tags))
+          .concat(toTextList(dish.ingredients))
           .join(' ')
           .toLowerCase()
-        let score = dish.name.toLowerCase().indexOf(kw) > -1 ? 5 : 0
+        let score = name.toLowerCase().indexOf(kw) > -1 ? 5 : 0
         chars.forEach(char => {
           if (haystack.indexOf(char) > -1) {
             score++
@@ -1747,6 +1666,10 @@ Page({
       greetText: greeting()
     })
     this.loadActiveOrder()
+    this.loadLastOrder()
+    this.loadCouponReminder()
+    this.loadPendingReviews()
+    this.syncEatenCloud(true)
     favorites.syncFromCloud(true).catch(() => false)
     this.loadMenu().then(() => wx.stopPullDownRefresh())
   },

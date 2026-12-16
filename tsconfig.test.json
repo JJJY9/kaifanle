@@ -28,6 +28,7 @@
     "miniprogram/utils/report-csv.ts",
     "miniprogram/utils/orders-view.ts",
     "miniprogram/utils/kitchen-view.ts",
+    "miniprogram/utils/home-view.ts",
     "miniprogram/utils/dish-art-map.ts",
     "miniprogram/store/cart.ts",
     "miniprogram/store/favorites.ts",
