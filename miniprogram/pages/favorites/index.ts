@@ -89,6 +89,7 @@ Page({
 
   _unsub: null as null | (() => void),
   _lastRandomId: '',
+  _loadSeq: 0,
 
   onLoad() {
     const view = readFavoritesView()
@@ -100,8 +101,25 @@ Page({
       posterThemeName: themeName(posterThemeIndex)
     })
     this._unsub = favorites.subscribe(() => {
-      this.setData({ posterPath: '' }, () => this.applyFilter())
+      this.syncFavoriteFlags()
     })
+  },
+
+  // 收藏变化时先按本地 store 立即收敛已展示的列表（取消收藏的菜马上消失），
+  // 新增的收藏等 onShow/下拉刷新重载菜品时补齐
+  syncFavoriteFlags() {
+    const all = this.data.allFavorites || []
+    const next = all.filter((dish: any) => favorites.has(dish.id))
+    if (next.length === all.length) {
+      if (this.data.posterPath) {
+        this.setData({ posterPath: '' })
+      }
+      return
+    }
+    this.setData(
+      { allFavorites: next, count: next.length, posterPath: '' },
+      () => this.applyFilter()
+    )
   },
 
   onShow() {
@@ -129,11 +147,17 @@ Page({
   },
 
   async loadDishes() {
+    const seq = ++this._loadSeq
     try {
-      const [dishes, categories] = await Promise.all([
+      const [dishes, categoryResult] = await Promise.all([
         getDishes(),
-        getCategories().catch(() => [])
+        getCategories()
+          .then(list => ({ ok: true, list: list || [] }))
+          .catch(() => ({ ok: false, list: [] as any[] }))
       ])
+      if (seq !== this._loadSeq) {
+        return
+      }
       const dishMap: Record<string, any> = {}
       dishes.forEach(dish => {
         dishMap[dish.id] = dish
@@ -158,11 +182,16 @@ Page({
           }
         })
         .filter(Boolean)
-      const nextCategory = (categories || []).some(
-        category => category.id === this.data.category
-      )
-        ? this.data.category
-        : 'all'
+      // 分类读取失败时不能把用户记住的分类当成「已删除」重置成全部
+      const categories = categoryResult.ok
+        ? categoryResult.list
+        : this.data.categories || []
+      const nextCategory =
+        this.data.category === 'all' ||
+        !categoryResult.ok ||
+        categories.some((category: any) => category.id === this.data.category)
+          ? this.data.category
+          : 'all'
       if (nextCategory !== this.data.category) {
         writeFavoritesView(this.data.sort, nextCategory)
       }
@@ -170,7 +199,7 @@ Page({
         {
           allFavorites,
           count: allFavorites.length,
-          categories: categories || [],
+          categories,
           category: nextCategory,
           loading: false,
           error: '',
@@ -179,6 +208,9 @@ Page({
         () => this.applyFilter()
       )
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
       this.setData({
         loading: false,
         error: String((e && e.message) || '收藏加载失败').slice(0, 60)
@@ -322,9 +354,9 @@ Page({
     if (!id || !favorites.has(id)) {
       return
     }
+    // toggle 会触发订阅回调 syncFavoriteFlags，菜品立即从列表移除，无需再整页重载
     favorites.toggle(id)
     wx.showToast({ title: '已取消收藏', icon: 'none' })
-    this.loadDishes()
   },
 
   onRandomFavorite() {

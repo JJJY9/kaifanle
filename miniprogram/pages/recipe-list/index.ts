@@ -1,5 +1,9 @@
 import { getCategories, getDishes } from '../../services/api'
 import { favorites } from '../../store/favorites'
+import {
+  buildRecipeGroups,
+  filterRecipeGroups
+} from '../../utils/recipe-list-view'
 
 const RECIPE_SEARCH_HISTORY_KEY = 'kfl_recipe_search_v1'
 const RECIPE_SEARCH_HISTORY_MAX = 6
@@ -65,6 +69,8 @@ Page({
   },
 
   _lastRandomId: '',
+  _loadSeq: 0,
+  _shownOnce: false,
 
   onLoad() {
     this.setData({
@@ -75,69 +81,41 @@ Page({
   },
 
   onShow() {
-    if (!this.data.groups.length) {
+    // 首次进入紧跟 onLoad，不重复请求；之后每次返回（如从菜谱页编辑/删除菜品后）
+    // 都静默重载，避免继续展示旧的菜谱内容或已删除的菜
+    if (!this._shownOnce) {
+      this._shownOnce = true
       return
     }
-    let changed = false
-    const groups = this.data.groups.map(group => ({
-      ...group,
-      dishes: (group.dishes || []).map((dish: any) => {
-        const favorite = favorites.has(dish.id)
-        if (favorite !== dish.favorite) {
-          changed = true
-          return { ...dish, favorite }
-        }
-        return dish
-      })
-    }))
-    if (changed) {
-      this.setData({ groups }, () => this.applyFilter(this.data.keyword))
-    }
+    this.load(true)
   },
 
-  async load() {
-    this.setData({ error: '' })
+  async load(silent = false) {
+    const seq = ++this._loadSeq
+    if (!silent) {
+      this.setData({ error: '' })
+    }
     try {
       const [categories, dishes] = await Promise.all([
         getCategories(),
         getDishes()
       ])
-      const byCategory: Record<string, any[]> = {}
-      ;(dishes || []).forEach(dish => {
-        const recipe = String(dish.recipe || '').trim()
-        if (!recipe) {
-          return
-        }
-        const steps = recipe
-          .split('\n')
-          .map(line => line.trim())
-          .filter(Boolean)
-        const item = {
-          ...dish,
-          stepsCount: steps.length,
-          firstStep: steps[0] || '',
-          favorite: favorites.has(dish.id)
-        }
-        if (!byCategory[dish.categoryId]) {
-          byCategory[dish.categoryId] = []
-        }
-        byCategory[dish.categoryId].push(item)
-      })
-      const groups = categories
-        .map(category => ({
-          id: category.id,
-          name: category.name,
-          color: category.color,
-          dishes: byCategory[category.id] || []
-        }))
-        .filter(group => group.dishes.length > 0)
-      const total = groups.reduce(
-        (sum, group) => sum + group.dishes.length,
-        0
+      if (seq !== this._loadSeq) {
+        return
+      }
+      const { groups, total } = buildRecipeGroups(categories, dishes, id =>
+        favorites.has(id)
       )
-      this.setData({ groups, total, loading: false })
+      this.setData({ groups, total, loading: false, error: '' })
       this.applyFilter(this.data.keyword)
     } catch (e: any) {
+      if (seq !== this._loadSeq) {
+        return
+      }
+      if (silent && this.data.groups.length) {
+        wx.showToast({ title: '刷新失败，稍后再试', icon: 'none' })
+        return
+      }
       this.setData({
         loading: false,
         error: String((e && e.message) || '加载失败').slice(0, 40)
@@ -209,25 +187,11 @@ Page({
       .trim()
       .toLowerCase()
     const favOnly = Boolean(this.data.favOnly)
-    const displayGroups = this.data.groups
-      .map(group => ({
-        ...group,
-        dishes: group.dishes
-          .filter(dish => !favOnly || dish.favorite)
-          .filter(dish => {
-            if (!kw) {
-              return true
-            }
-            const ingredients = Array.isArray(dish.ingredients)
-              ? dish.ingredients.join(' ')
-              : ''
-            const haystack = `${dish.name || ''} ${dish.desc || ''} ${
-              dish.recipe || ''
-            } ${ingredients}`.toLowerCase()
-            return haystack.indexOf(kw) > -1
-          })
-      }))
-      .filter(group => group.dishes.length > 0)
+    const displayGroups = filterRecipeGroups(
+      this.data.groups,
+      keyword,
+      favOnly
+    )
     let emptyTitle = '还没有菜谱'
     let emptyDesc = '去菜品编辑里给菜写上做法吧'
     let emptyActionText = ''
