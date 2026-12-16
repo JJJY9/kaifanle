@@ -1,5 +1,5 @@
 import type { Dish, Order, OrderStatus } from '../../services/types'
-import { getOrder, cancelOrder, getDishes, getKitchenStatus, urgeOrder, rateOrder, sendOrderMessage, updateOrderNote, updateOrderSlot } from '../../services/api'
+import { getOrder, cancelOrder, getDishes, getMenuForDate, getKitchenStatus, urgeOrder, rateOrder, sendOrderMessage, updateOrderNote, updateOrderSlot } from '../../services/api'
 import { addOrderToCart } from '../../utils/reorder'
 import { removeEaten } from '../../store/eaten'
 import { favorites } from '../../store/favorites'
@@ -425,14 +425,21 @@ Page({
         ? order.scheduledDate
         : today
     try {
-      // 用当前菜价和供应状态重新加购，下架/售罄的菜跳过
-      let dishes: Dish[] | null = null
-      try {
-        dishes = await getDishes()
-      } catch (e) {
-        dishes = null
-      }
-      const { added, skipped } = addOrderToCart(order, targetDate, dishes)
+      // 用当前菜价和供应状态重新加购，下架/售罄/不在目标日期菜单里的菜跳过
+      const [dishes, menu] = await Promise.all([
+        getDishes().catch(() => null as Dish[] | null),
+        getMenuForDate(targetDate, order.meal).catch(() => null)
+      ])
+      const menuDishIds =
+        menu && menu.exists && Array.isArray(menu.dishIds)
+          ? menu.dishIds
+          : null
+      const { added, skipped } = addOrderToCart(
+        order,
+        targetDate,
+        dishes,
+        menuDishIds
+      )
       if (!added) {
         wx.showToast({
           title: skipped ? '这些菜暂时都不供应了' : '加购失败，稍后再试',

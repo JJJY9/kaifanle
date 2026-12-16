@@ -1191,12 +1191,6 @@ Page({
     this._repeating = true
     wx.showLoading({ title: '加回购物车', mask: true })
     try {
-      let dishes: Dish[] | null = null
-      try {
-        dishes = await getDishes()
-      } catch (e) {
-        dishes = null
-      }
       const today = dateInputString()
       const maxDate = this.data.maxDate || today
       const targetDate =
@@ -1205,7 +1199,15 @@ Page({
         order.scheduledDate <= maxDate
           ? order.scheduledDate
           : today
-      const result = addOrderToCart(order, targetDate, dishes)
+      const [dishes, menu] = await Promise.all([
+        getDishes().catch(() => null as Dish[] | null),
+        getMenuForDate(targetDate, order.meal).catch(() => null)
+      ])
+      const menuDishIds =
+        menu && menu.exists && Array.isArray(menu.dishIds)
+          ? menu.dishIds
+          : null
+      const result = addOrderToCart(order, targetDate, dishes, menuDishIds)
       if (!result.added) {
         wx.showToast({ title: '这些菜暂时都不供应了', icon: 'none' })
         return
