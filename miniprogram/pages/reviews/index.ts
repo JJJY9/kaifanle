@@ -1,7 +1,12 @@
 import { getOrdersPage } from '../../services/api'
-import { mealName } from '../../utils/constants'
-import { buildReviewView, ratingMeta } from '../../utils/review-view'
-import type { ReviewView } from '../../utils/review-view'
+import {
+  buildReviewList,
+  filterReviews,
+  parseReviewFilter,
+  parseReviewMeal,
+  parseReviewSort
+} from '../../utils/review-view'
+import type { ReviewView, ReviewSortKey } from '../../utils/review-view'
 
 Page({
   data: {
@@ -12,7 +17,7 @@ Page({
     filter: 'all' as 'all' | '3' | '2' | '1',
     meal: 'all' as 'all' | 'breakfast' | 'lunch' | 'dinner',
     filters: [] as any[],
-    sort: 'new' as 'new' | 'rating',
+    sort: 'new' as ReviewSortKey,
     onlyImages: false,
     onlyReplied: false,
     imageCount: 0,
@@ -22,21 +27,22 @@ Page({
   },
 
   _loadSeq: 0,
+  _loadedOnce: false,
 
   onShow() {
-    this.load()
+    this.load(this._loadedOnce)
   },
 
   onPullDownRefresh() {
-    this.load().then(() => wx.stopPullDownRefresh())
+    this.load(this._loadedOnce).then(() => wx.stopPullDownRefresh())
   },
 
-  async load() {
+  async load(silent = false) {
+    const isSilent = Boolean(silent)
     const seq = ++this._loadSeq
-    if (!this.data.reviews.length) {
-      this.setData({ loading: true })
+    if (!isSilent) {
+      this.setData({ loading: true, error: '' })
     }
-    this.setData({ error: '' })
     try {
       // 云端 getOrders 只返回最近 50 单，评价汇总改走分页（最多 10 页 500 单）避免老评价丢失
       const orders: any[] = []
@@ -67,59 +73,30 @@ Page({
         }
         before = nextBefore
       }
-      const reviews: ReviewView[] = orders
-        .filter(
-          order =>
-            order.status === 'completed' &&
-            [1, 2, 3].indexOf(Number(order.rating)) > -1
-        )
-        .sort(
-          (a, b) =>
-            (Number(b.ratedAt || b.createdAt) || 0) -
-            (Number(a.ratedAt || a.createdAt) || 0)
-        )
-        .map(order => buildReviewView(order))
-        .filter((view): view is ReviewView => Boolean(view))
-      const good = reviews.filter(review => review.rating === 3).length
-      const replies = reviews.filter(review => review.reply).length
-      const stats = {
-        count: reviews.length,
-        goodRate: reviews.length
-          ? Math.round((good / reviews.length) * 100)
-          : 0,
-        replies
-      }
-      const filters = [
-        { key: 'all', label: '全部', count: reviews.length },
-        {
-          key: '3',
-          label: '好吃',
-          count: reviews.filter(review => review.rating === 3).length
-        },
-        {
-          key: '2',
-          label: '一般',
-          count: reviews.filter(review => review.rating === 2).length
-        },
-        {
-          key: '1',
-          label: '翻车',
-          count: reviews.filter(review => review.rating === 1).length
-        }
-      ]
+      const summary = buildReviewList(orders)
+      this._loadedOnce = true
       this.setData(
         {
-          reviews,
-          stats,
-          filters,
-          imageCount: reviews.filter(review => review.images.length).length,
-          replyCount: reviews.filter(review => review.reply).length,
-          loading: false
+          reviews: summary.reviews,
+          stats: summary.stats,
+          filters: summary.filters,
+          imageCount: summary.imageCount,
+          replyCount: summary.replyCount,
+          loading: false,
+          error: ''
         },
         () => this.applyFilter()
       )
     } catch (e: any) {
       if (seq !== this._loadSeq) {
+        return
+      }
+      if (isSilent) {
+        // 刷新失败保留已有评价列表，只轻提示，不把页面切成错误态
+        wx.showToast({
+          title: String((e && e.message) || '评价加载失败').slice(0, 40),
+          icon: 'none'
+        })
         return
       }
       this.setData({
@@ -130,65 +107,50 @@ Page({
   },
 
   onSelectFilter(e: any) {
-    const filter = e.currentTarget.dataset.filter
-    if (filter === this.data.filter) {
+    const filter = parseReviewFilter(
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.filter
+        : ''
+    )
+    if (!filter || filter === this.data.filter) {
       return
     }
     this.setData({ filter }, () => this.applyFilter())
   },
 
   onSelectMeal(e: any) {
-    const meal = e.currentTarget.dataset.meal
-    if (meal === this.data.meal) {
+    const meal = parseReviewMeal(
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.meal
+        : ''
+    )
+    if (!meal || meal === this.data.meal) {
       return
     }
     this.setData({ meal }, () => this.applyFilter())
   },
 
   onSort(e: any) {
-    const sort = e.currentTarget.dataset.sort === 'rating' ? 'rating' : 'new'
-    if (sort === this.data.sort) {
+    const sort = parseReviewSort(
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.sort
+        : ''
+    )
+    if (!sort || sort === this.data.sort) {
       return
     }
     this.setData({ sort }, () => this.applyFilter())
   },
 
   applyFilter() {
-    const filter = this.data.filter
-    const base = this.data.reviews
-      .filter(review => !this.data.onlyImages || review.images.length > 0)
-      .filter(review => !this.data.onlyReplied || Boolean(review.reply))
-    const withMeal =
-      this.data.meal === 'all'
-        ? base
-        : base.filter(review => review.meal === this.data.meal)
-    const matched =
-      filter === 'all'
-        ? withMeal.slice()
-        : withMeal.filter(review => String(review.rating) === filter)
-    const display =
-      this.data.sort === 'rating'
-        ? matched.sort((a, b) => b.rating - a.rating)
-        : matched
-    const matchedMeta = filter === 'all' ? null : ratingMeta(Number(filter))
-    const label = matchedMeta ? matchedMeta.label : ''
-    const imageSuffix = this.data.onlyImages ? '带图的' : ''
-    const replySuffix = this.data.onlyReplied ? '有回复的' : ''
-    const mealPrefix =
-      this.data.meal === 'all' ? '' : mealName(this.data.meal)
-    const scoped =
-      this.data.meal !== 'all' ||
-      this.data.onlyImages ||
-      this.data.onlyReplied
-    this.setData({
-      display,
-      emptyText:
-        filter === 'all'
-          ? scoped
-            ? `还没有${mealPrefix}${replySuffix}${imageSuffix}评价`
-            : '还没有评价'
-          : `还没有${mealPrefix}${replySuffix}${imageSuffix}「${label}」的评价`
+    const result = filterReviews(this.data.reviews, {
+      filter: this.data.filter,
+      meal: this.data.meal,
+      sort: this.data.sort,
+      onlyImages: this.data.onlyImages,
+      onlyReplied: this.data.onlyReplied
     })
+    this.setData({ display: result.display, emptyText: result.emptyText })
   },
 
   onToggleReplied() {
@@ -210,7 +172,8 @@ Page({
     ]
     wx.setClipboardData({
       data: lines.join('\n'),
-      success: () => wx.showToast({ title: '评价统计已复制', icon: 'none' })
+      success: () => wx.showToast({ title: '评价统计已复制', icon: 'none' }),
+      fail: () => wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
@@ -221,9 +184,12 @@ Page({
   },
 
   onPreviewImage(e: any) {
-    const index = Number(e.currentTarget.dataset.index)
-    const src = String(e.currentTarget.dataset.src || '')
-    const review = (this.data.display || [])[index]
+    const dataset =
+      (e && e.currentTarget && e.currentTarget.dataset) || ({} as any)
+    const index = Number(dataset.index)
+    const src = String(dataset.src || '')
+    const list = Array.isArray(this.data.display) ? this.data.display : []
+    const review = Number.isInteger(index) ? list[index] : null
     if (!review || !src || !(review.images || []).length) {
       return
     }
@@ -231,14 +197,27 @@ Page({
   },
 
   onTapReview(e: any) {
-    const id = e.currentTarget.dataset.id
-    if (id) {
-      wx.navigateTo({ url: `/pages/order-detail/index?id=${id}` })
+    const id = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.id
+        : '') || ''
+    )
+    if (!id) {
+      return
     }
+    wx.navigateTo({
+      url: `/pages/order-detail/index?id=${id}`,
+      fail: () =>
+        wx.redirectTo({ url: `/pages/order-detail/index?id=${id}` })
+    })
   },
 
   onCopyReview(e: any) {
-    const id = String((e.currentTarget && e.currentTarget.dataset.id) || '')
+    const id = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.id
+        : '') || ''
+    )
     const review =
       (this.data.display || []).find((item: any) => item.id === id) ||
       (this.data.reviews || []).find((item: any) => item.id === id)
@@ -257,7 +236,8 @@ Page({
     }
     wx.setClipboardData({
       data: lines.filter(Boolean).join('\n'),
-      success: () => wx.showToast({ title: '评价已复制', icon: 'none' })
+      success: () => wx.showToast({ title: '评价已复制', icon: 'none' }),
+      fail: () => wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
@@ -266,7 +246,7 @@ Page({
   },
 
   onRetry() {
-    this.setData({ loading: true, error: '' })
+    this._loadedOnce = false
     this.load()
   },
 

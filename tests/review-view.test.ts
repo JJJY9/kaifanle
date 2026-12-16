@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildReviewList,
   buildReviewView,
+  filterReviews,
+  parseReviewFilter,
+  parseReviewMeal,
+  parseReviewSort,
   ratingMeta,
   reviewDishesText
 } from '../miniprogram/utils/review-view'
@@ -119,4 +124,115 @@ test('buildReviewView 缺省字段与非法时间金额容错', () => {
   assert.equal(noTime!.id, 'o3')
   assert.equal(noTime!.dateText, '—')
   assert.equal(noTime!.timeText, '')
+})
+
+test('parseReviewFilter/Meal/Sort 白名单解析', () => {
+  assert.equal(parseReviewFilter('3'), '3')
+  assert.equal(parseReviewFilter(1), '1')
+  assert.equal(parseReviewFilter('all'), 'all')
+  assert.equal(parseReviewFilter('9'), null)
+  assert.equal(parseReviewFilter(undefined), null)
+  assert.equal(parseReviewFilter(''), null)
+  assert.equal(parseReviewMeal('lunch'), 'lunch')
+  assert.equal(parseReviewMeal('all'), 'all')
+  assert.equal(parseReviewMeal('supper'), null)
+  assert.equal(parseReviewMeal(null), null)
+  assert.equal(parseReviewSort('rating'), 'rating')
+  assert.equal(parseReviewSort('new'), 'new')
+  assert.equal(parseReviewSort('hot'), null)
+  assert.equal(parseReviewSort(undefined), null)
+})
+
+test('buildReviewList 排序、统计与筛选计数', () => {
+  const orders = [
+    { id: 'a', status: 'completed', rating: 3, ratedAt: 100, ownerReply: '谢谢', meal: 'lunch' },
+    { id: 'b', status: 'completed', rating: 1, ratedAt: 300, meal: 'dinner', ratingImages: ['x'] },
+    { id: 'c', status: 'completed', rating: 3, ratedAt: 200, ratingImages: ['y', 'z'], meal: 'lunch' },
+    { id: 'd', status: 'completed', rating: 2, createdAt: 50, meal: 'breakfast' },
+    { id: 'e', status: 'ready', rating: 3 },
+    { id: 'f', status: 'completed', rating: 0 },
+    null
+  ]
+  const summary = buildReviewList(orders as any)
+  assert.deepEqual(
+    summary.reviews.map(review => review.id),
+    ['b', 'c', 'a', 'd']
+  )
+  assert.equal(summary.stats.count, 4)
+  assert.equal(summary.stats.goodRate, 50)
+  assert.equal(summary.stats.replies, 1)
+  assert.deepEqual(
+    summary.filters.map(item => [item.key, item.count]),
+    [
+      ['all', 4],
+      ['3', 2],
+      ['2', 1],
+      ['1', 1]
+    ]
+  )
+  assert.equal(summary.imageCount, 2)
+  assert.equal(summary.replyCount, 1)
+  const empty = buildReviewList('bad' as any)
+  assert.equal(empty.reviews.length, 0)
+  assert.equal(empty.stats.goodRate, 0)
+  assert.equal(empty.filters[0].count, 0)
+})
+
+test('filterReviews 组合筛选、排序与空态文案', () => {
+  const orders = [
+    { id: 'a', status: 'completed', rating: 3, ratedAt: 100, ownerReply: '谢谢', meal: 'lunch' },
+    { id: 'b', status: 'completed', rating: 1, ratedAt: 300, meal: 'dinner', ratingImages: ['x'] },
+    { id: 'c', status: 'completed', rating: 2, ratedAt: 200, ratingImages: ['y'], meal: 'lunch' }
+  ]
+  const { reviews } = buildReviewList(orders as any)
+  const base = {
+    filter: 'all' as const,
+    meal: 'all' as const,
+    sort: 'new' as const,
+    onlyImages: false,
+    onlyReplied: false
+  }
+  const all = filterReviews(reviews, base)
+  assert.deepEqual(all.display.map(r => r.id), ['b', 'c', 'a'])
+  assert.equal(all.emptyText, '还没有评价')
+  // 不改原数组
+  assert.deepEqual(reviews.map(r => r.id), ['b', 'c', 'a'])
+
+  const byRating = filterReviews(reviews, { ...base, sort: 'rating' })
+  assert.deepEqual(byRating.display.map(r => r.id), ['a', 'c', 'b'])
+
+  const bad = filterReviews(reviews, { ...base, filter: '1' })
+  assert.deepEqual(bad.display.map(r => r.id), ['b'])
+  assert.equal(bad.emptyText, '还没有「翻车」的评价')
+
+  const lunchImages = filterReviews(reviews, {
+    ...base,
+    meal: 'lunch',
+    onlyImages: true
+  })
+  assert.deepEqual(lunchImages.display.map(r => r.id), ['c'])
+  assert.equal(lunchImages.emptyText, '还没有午餐带图的评价')
+  const lunchScoped = filterReviews(reviews, {
+    ...base,
+    meal: 'lunch',
+    onlyReplied: true,
+    onlyImages: true
+  })
+  assert.equal(lunchScoped.emptyText, '还没有午餐有回复的带图的评价')
+
+  const none = filterReviews(reviews, {
+    ...base,
+    filter: '2',
+    meal: 'dinner'
+  })
+  assert.equal(none.display.length, 0)
+  assert.equal(none.emptyText, '还没有晚餐「一般」的评价')
+
+  // 非法筛选值回落全部，畸形图片字段不抛错
+  const malformed = filterReviews(
+    [{ id: 'z', rating: 3, meal: 'lunch', images: undefined as any, reply: '' } as any],
+    { filter: '9' as any, meal: 'x' as any, onlyImages: true }
+  )
+  assert.equal(malformed.display.length, 0)
+  assert.equal(filterReviews('bad' as any, base).display.length, 0)
 })
