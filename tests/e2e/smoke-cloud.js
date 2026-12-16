@@ -11,6 +11,7 @@ const Module = require('module')
 const store = new Map()
 const sentMessages = []
 const imgSecCheckTypes = []
+const deletedFiles = []
 let currentOpenid = 'admin-openid'
 let transactionsEnabled = true
 let beforeQueryUpdate = null
@@ -296,7 +297,8 @@ const fakeSdk = {
       }
     }
   },
-  async deleteFile() {
+  async deleteFile({ fileList }) {
+    ;(fileList || []).forEach(fileID => deletedFiles.push(String(fileID)))
     return { fileList: [] }
   },
   async downloadFile({ fileID }) {
@@ -4140,6 +4142,91 @@ async function run() {
     'girl-openid'
   )
   assert.strictEqual(res.ok, true)
+
+  // 菜品图片云端清理：被其他菜品（复制成新菜）共用的 fileID 不能被换图/删除误删
+  const imageBase = {
+    desc: '',
+    price: 12,
+    categoryId: 'staple',
+    tags: [],
+    spicyLevels: [],
+    addons: [],
+    color: '#FFD23F',
+    meals: ['lunch'],
+    status: 'on',
+    stock: -1,
+    isRecommended: false
+  }
+  const sharedA = 'cloud://test-env/dishes/shared-a.jpg'
+  const sharedANew = 'cloud://test-env/dishes/shared-a-new.jpg'
+  const imageDishA = await call(
+    'saveDish',
+    { ...imageBase, name: '图片测试菜A', image: sharedA },
+    'admin-openid'
+  )
+  assert.strictEqual(imageDishA.ok, true)
+  const imageDishB = await call(
+    'saveDish',
+    { ...imageBase, name: '图片测试菜B', image: sharedA },
+    'admin-openid'
+  )
+  assert.strictEqual(imageDishB.ok, true)
+  // A 换图：旧图仍被 B 引用，不删
+  res = await call(
+    'saveDish',
+    {
+      ...imageBase,
+      id: imageDishA.data.id,
+      name: '图片测试菜A',
+      image: sharedANew,
+      priceBase: 12,
+      stockBase: -1
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.image, sharedANew)
+  assert.strictEqual(deletedFiles.indexOf(sharedA), -1)
+  // A 再换图：shared-a-new 只有 A 自己用，换掉后应删
+  res = await call(
+    'saveDish',
+    {
+      ...imageBase,
+      id: imageDishA.data.id,
+      name: '图片测试菜A',
+      image: 'cloud://test-env/dishes/only-a.jpg',
+      priceBase: 12,
+      stockBase: -1
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.ok(deletedFiles.indexOf(sharedANew) > -1)
+  // B 删除：唯一引用 A 的共享图？B 的图仍是 sharedA，A 已换走 → 只剩 B 用，删 B 应清理 sharedA
+  res = await call('deleteDish', { id: imageDishB.data.id }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  assert.ok(deletedFiles.indexOf(sharedA) > -1)
+  // 共享图还在一道菜上时，删另一道同图菜不删文件
+  const sharedC = 'cloud://test-env/dishes/shared-c.jpg'
+  const imageDishC = await call(
+    'saveDish',
+    { ...imageBase, name: '图片测试菜C', image: sharedC },
+    'admin-openid'
+  )
+  const imageDishD = await call(
+    'saveDish',
+    { ...imageBase, name: '图片测试菜D', image: sharedC },
+    'admin-openid'
+  )
+  assert.strictEqual(imageDishC.ok, true)
+  assert.strictEqual(imageDishD.ok, true)
+  res = await call('deleteDish', { id: imageDishC.data.id }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(deletedFiles.indexOf(sharedC), -1)
+  res = await call('deleteDish', { id: imageDishD.data.id }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  assert.ok(deletedFiles.indexOf(sharedC) > -1)
+  await call('deleteDish', { id: imageDishA.data.id }, 'admin-openid')
 
   console.log(
     '云函数冒烟测试通过：初始化、菜单、菜品 CRUD、下单计价、权限、状态流转、取消订单、订单评价与回复、许愿池、营业设置、每日菜单、口味档案、今日看板、爱心券、售罄拦截、订阅消息。'

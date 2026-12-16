@@ -4317,7 +4317,7 @@ async function saveDish(payload, openid) {
         openid
       })
     }
-    // 换图后顺手删掉旧图，避免云存储堆积
+    // 换图后顺手删掉旧图，避免云存储堆积；「复制成新菜」会共用同一 fileID，还有菜在引用时不能删
     if (
       image !== null &&
       dish.image &&
@@ -4325,7 +4325,14 @@ async function saveDish(payload, openid) {
       String(dish.image).indexOf('cloud://') === 0
     ) {
       try {
-        await cloud.deleteFile({ fileList: [dish.image] })
+        const stillUsed = await db
+          .collection('dishes')
+          .where({ image: dish.image })
+          .limit(1)
+          .get()
+        if (!stillUsed.data || !stillUsed.data.length) {
+          await cloud.deleteFile({ fileList: [dish.image] })
+        }
       } catch (e) {
         // 旧图删除失败不影响保存
       }
@@ -4364,7 +4371,15 @@ async function deleteDish(payload, openid) {
   await db.collection('dishes').doc(payload.id).remove()
   if (dish && dish.image && String(dish.image).indexOf('cloud://') === 0) {
     try {
-      await cloud.deleteFile({ fileList: [dish.image] })
+      // 其他菜品（如「复制成新菜」）仍在用同一 fileID 时保留图片
+      const stillUsed = await db
+        .collection('dishes')
+        .where({ image: dish.image })
+        .limit(1)
+        .get()
+      if (!stillUsed.data || !stillUsed.data.length) {
+        await cloud.deleteFile({ fileList: [dish.image] })
+      }
     } catch (e) {
       // 图片删除失败不影响菜品删除
     }

@@ -1,43 +1,29 @@
-import type {
-  Category,
-  DishInput,
-  MealId
-} from '../../services/types'
+import type { Category, MealId } from '../../services/types'
 import { getCategories, getDish, getDishSales, getStockLogs, saveDish, deleteDish } from '../../services/api'
 import { MEALS } from '../../utils/constants'
-import { formatDate } from '../../utils/format'
 import { backAfter } from '../../utils/nav'
 import { prepareImageForUpload } from '../../utils/image'
 import { USE_CLOUD } from '../../config'
-import { splitDishList } from '../../utils/dish-parse'
-
-const COLORS = ['#FFD23F', '#2D9CFF', '#FF6B35', '#FF5C8A', '#2FBF71']
+import {
+  DISH_COLORS,
+  MAX_ADDON_ROWS,
+  buildDishPayload,
+  buildMarginText,
+  buildPriceHistoryView,
+  buildSalesView,
+  buildStockLogView,
+  normalizeAddonRows
+} from '../../utils/dish-edit-view'
 
 function asArray(value: any): any[] {
   return Array.isArray(value) ? value : []
 }
 
-function buildStockLogView(log: any) {
-  const label =
-    log.source === 'order'
-      ? '下单扣减'
-      : log.source === 'cancel'
-      ? '取消回补'
-      : '手动调整'
-  const delta =
-    log.delta === null
-      ? `改为 ${log.after}`
-      : `${log.delta > 0 ? '+' : ''}${log.delta}`
-  return {
-    id: log.id,
-    text: `${delta} · ${label}${log.orderNo ? ` #${log.orderNo}` : ''}`,
-    timeText: formatDate(log.createdAt)
-  }
-}
-
 Page({
   _presetName: '',
+  _copyFrom: '',
   _addonSeq: 0,
+  _loadSeq: 0,
   data: {
     id: '',
     isEdit: false,
@@ -68,7 +54,7 @@ Page({
       name: string
       price: string
     }>,
-    colors: COLORS,
+    colors: DISH_COLORS,
     colorIndex: 0,
     image: '',
     recipe: '',
@@ -110,13 +96,18 @@ Page({
   },
 
   async load(id: string, asCopy = false) {
+    const seq = (this._loadSeq = (this._loadSeq || 0) + 1)
     try {
       const categories = await getCategories()
+      if (this._loadSeq !== seq) {
+        return
+      }
       this.setData({ categories })
 
       if (!id) {
         this.setData({
           loading: false,
+          loadFailed: false,
           name: this._presetName || '',
           categoryId: categories[0] ? categories[0].id : '',
           selectedMeals: ['lunch', 'dinner'],
@@ -126,32 +117,29 @@ Page({
       }
 
       const dish = await getDish(id)
+      if (this._loadSeq !== seq) {
+        return
+      }
       if (!dish) {
         throw new Error('菜品不存在')
       }
       if (!asCopy) {
         getDishSales(dish.name)
           .then(sales => {
-            const max = Math.max(
-              1,
-              ...(sales.daily || []).map(day => Number(day.qty || 0))
-            )
-            this.setData({
-              salesText: sales.qty
-                ? `近 30 天卖出 ${sales.qty} 份 · ${sales.orders} 单`
-                : '近 30 天还没卖过',
-              salesDaily: (sales.daily || []).map(day => ({
-                ...day,
-                height: day.qty
-                  ? Math.max(8, Math.round((day.qty / max) * 100))
-                  : 3
-              }))
-            })
+            if (this._loadSeq !== seq) {
+              return
+            }
+            this.setData(buildSalesView(sales))
           })
           .catch(() => {})
         getStockLogs(dish.id, 5)
           .then(logs => {
-            const stockLogs = (logs || []).map(buildStockLogView)
+            if (this._loadSeq !== seq) {
+              return
+            }
+            const stockLogs = asArray(logs).map((log, index) =>
+              buildStockLogView(log, index)
+            )
             this.setData({
               stockLogs,
               stockLogsView: stockLogs.slice(0, 5),
@@ -160,8 +148,24 @@ Page({
           })
           .catch(() => {})
       }
-      const colorIndex = COLORS.indexOf(dish.color)
-      const dishMeals = asArray(dish.meals)
+      const colorIndex = DISH_COLORS.indexOf(dish.color)
+      const catIds = categories.map(category => category.id)
+      // 原分类已删时编辑页不保留失效 ID（保存会报「分类不存在」），复制时改用第一个分类
+      const categoryId =
+        catIds.indexOf(dish.categoryId) > -1
+          ? dish.categoryId
+          : asCopy && categories[0]
+          ? categories[0].id
+          : ''
+      const dishMeals: MealId[] = []
+      asArray(dish.meals).forEach(meal => {
+        if (
+          ['breakfast', 'lunch', 'dinner'].indexOf(meal) > -1 &&
+          dishMeals.indexOf(meal) === -1
+        ) {
+          dishMeals.push(meal)
+        }
+      })
       const mealChecked: Record<string, boolean> = {}
       dishMeals.forEach(meal => {
         mealChecked[meal] = true
@@ -170,47 +174,44 @@ Page({
         typeof dish.stock === 'number' && isFinite(dish.stock)
           ? dish.stock
           : -1
+      const priceValue = Number(dish.price)
+      const status =
+        ['on', 'soldout', 'off'].indexOf(dish.status) > -1 ? dish.status : 'on'
+      const rawName = String(dish.name || '')
       this.setData({
         id: asCopy ? '' : this.data.id,
         isEdit: asCopy ? false : this.data.isEdit,
-        name: asCopy
-          ? dish.name.slice(0, 18) + '副本'
-          : dish.name,
-        desc: dish.desc,
-        price: String(dish.price),
-        priceBase: Number(dish.price) || 0,
+        name: asCopy ? rawName.slice(0, 18) + '副本' : rawName,
+        desc: typeof dish.desc === 'string' ? dish.desc : '',
+        price: isFinite(priceValue) ? String(priceValue) : '',
+        priceBase: isFinite(priceValue) ? priceValue : 0,
         cost:
-          typeof dish.cost === 'number' ? String(dish.cost) : '',
+          typeof dish.cost === 'number' && isFinite(dish.cost)
+            ? String(dish.cost)
+            : '',
         stock: String(stockValue),
         stockBase: stockValue,
-        categoryId: dish.categoryId,
+        categoryId,
         selectedMeals: dishMeals,
         mealChecked,
         tagsText: asArray(dish.tags).join('，'),
         spicyText: asArray(dish.spicyLevels).join('，'),
-        addons: asArray(dish.addons).map((addon, index) => ({
-          key: addon.id || `k${index}`,
-          id: addon.id,
-          name: addon.name,
-          price: String(addon.price)
-        })),
+        addons: normalizeAddonRows(dish.addons),
         colorIndex: colorIndex > -1 ? colorIndex : 0,
-        image: dish.image || '',
-        recipe: dish.recipe || '',
+        image: typeof dish.image === 'string' ? dish.image : '',
+        recipe: typeof dish.recipe === 'string' ? dish.recipe : '',
         ingredientsText: asArray(dish.ingredients).join('\n'),
         allergensText: asArray(dish.allergens).join('，'),
-        priceHistory: asArray(dish.priceHistory)
-          .slice(-3)
-          .reverse()
-          .map(item => ({
-            text: `¥${item.from} → ¥${item.to}`,
-            timeText: formatDate(item.at)
-          })),
-        status: dish.status,
+        priceHistory: buildPriceHistoryView(dish.priceHistory),
+        status,
         isRecommended: Boolean(dish.isRecommended),
-        loading: false
+        loading: false,
+        loadFailed: false
       }, () => this.updateMargin())
     } catch (e: any) {
+      if (this._loadSeq !== seq) {
+        return
+      }
       this.setData({ loading: false, loadFailed: true })
       wx.showToast({
         title: String((e && e.message) || '加载失败').slice(0, 40),
@@ -241,23 +242,8 @@ Page({
   },
 
   updateMargin() {
-    const price = Number(this.data.price)
-    const costText = String(this.data.cost || '').trim()
-    const cost = Number(costText)
-    if (
-      !costText ||
-      !isFinite(price) ||
-      price <= 0 ||
-      !isFinite(cost) ||
-      cost < 0
-    ) {
-      this.setData({ marginText: '' })
-      return
-    }
-    const profit = price - cost
-    const rate = Math.round((profit / price) * 100)
     this.setData({
-      marginText: `¥${profit.toFixed(2)} · ${rate}%`
+      marginText: buildMarginText(this.data.price, this.data.cost)
     })
   },
 
@@ -267,24 +253,40 @@ Page({
 
   onStockStep(e: any) {
     const delta = Number(e.currentTarget.dataset.delta) === 1 ? 1 : -1
-    const current = Number(this.data.stock)
-    const safe = isFinite(current) ? Math.floor(current) : -1
-    if (safe < 0) {
+    const text = String(
+      this.data.stock === undefined || this.data.stock === null
+        ? ''
+        : this.data.stock
+    ).trim()
+    if (!/^-?\d+$/.test(text)) {
+      // 空值/小数不能被 Number('')=0 静默当成售罄
+      wx.showToast({ title: '先填库存份数，再用 ± 调整', icon: 'none' })
+      return
+    }
+    const current = Number(text)
+    if (!isFinite(current) || current < 0) {
       if (delta > 0) {
         wx.showToast({ title: '当前不限量，直接输入份数', icon: 'none' })
       }
       return
     }
-    const next = Math.max(0, Math.min(9999, safe + delta))
+    const next = Math.max(0, Math.min(9999, Math.floor(current) + delta))
     this.setData({ stock: String(next) })
   },
 
   onSelectCategory(e: any) {
-    this.setData({ categoryId: e.currentTarget.dataset.id })
+    const id = e.currentTarget.dataset.id
+    if (!this.data.categories.some(category => category.id === id)) {
+      return
+    }
+    this.setData({ categoryId: id })
   },
 
   onToggleMeal(e: any) {
     const id = e.currentTarget.dataset.id as MealId
+    if (!MEALS.some(meal => meal.id === id)) {
+      return
+    }
     const selected = this.data.selectedMeals.slice()
     const checked = { ...this.data.mealChecked }
     const index = selected.indexOf(id)
@@ -322,6 +324,10 @@ Page({
   },
 
   onAddAddon() {
+    if (this.data.addons.length >= MAX_ADDON_ROWS) {
+      wx.showToast({ title: '加料最多 10 项', icon: 'none' })
+      return
+    }
     this._addonSeq = (this._addonSeq || 0) + 1
     this.setData({
       addons: this.data.addons.concat({
@@ -360,11 +366,19 @@ Page({
   },
 
   onSelectColor(e: any) {
-    this.setData({ colorIndex: Number(e.currentTarget.dataset.index) })
+    const index = Number(e.currentTarget.dataset.index)
+    if (!Number.isInteger(index) || index < 0 || index >= DISH_COLORS.length) {
+      return
+    }
+    this.setData({ colorIndex: index })
   },
 
   onSelectStatus(e: any) {
-    this.setData({ status: e.currentTarget.dataset.id })
+    const id = String(e.currentTarget.dataset.id || '')
+    if (!this.data.statuses.some(item => item.id === id)) {
+      return
+    }
+    this.setData({ status: id })
   },
 
   onRecommended(e: any) {
@@ -404,24 +418,36 @@ Page({
     if (!this.data.id) {
       return
     }
+    const seq = this._loadSeq
     this.setData({ stockLogsLoading: true })
     try {
       const logs = await getStockLogs(this.data.id, 15)
-      const stockLogs = (logs || []).map(buildStockLogView)
+      if (this._loadSeq !== seq) {
+        return
+      }
+      const stockLogs = asArray(logs).map((log, index) =>
+        buildStockLogView(log, index)
+      )
       this.setData({
         stockLogs,
         stockLogsView: stockLogs,
         stockLogsAll: true
       })
     } catch (e) {
-      wx.showToast({ title: '库存记录加载失败', icon: 'none' })
+      if (this._loadSeq === seq) {
+        wx.showToast({ title: '库存记录加载失败', icon: 'none' })
+      }
     } finally {
       this.setData({ stockLogsLoading: false })
     }
   },
 
   async onChooseImage() {
-    if (this.data.uploading) {
+    if (
+      this.data.uploading ||
+      this.data.saving ||
+      this.data.deleting
+    ) {
       return
     }
     let tempFilePath = ''
@@ -445,7 +471,10 @@ Page({
           sourceType: ['album', 'camera']
         })
         tempFilePath = (res.tempFilePaths && res.tempFilePaths[0]) || ''
-      } catch (err) {
+      } catch (err: any) {
+        if (!(err && err.errMsg && err.errMsg.indexOf('cancel') > -1)) {
+          wx.showToast({ title: '选择图片失败', icon: 'none' })
+        }
         return
       }
     }
@@ -478,14 +507,14 @@ Page({
   },
 
   onRemoveImage() {
-    if (this.data.uploading) {
+    if (this.data.uploading || this.data.saving || this.data.deleting) {
       return
     }
     this.setData({ image: '' })
   },
 
   async onSave() {
-    if (this.data.saving) {
+    if (this.data.saving || this.data.deleting) {
       return
     }
     if (this.data.loadFailed) {
@@ -497,96 +526,35 @@ Page({
       return
     }
 
-    const name = this.data.name.trim()
-    const priceText = String(this.data.price || '').trim()
-    const price = Number(priceText)
-    if (!name) {
-      wx.showToast({ title: '给菜起个名字吧', icon: 'none' })
+    const { error, payload } = buildDishPayload(this.data)
+    if (error || !payload) {
+      wx.showToast({ title: error || '请检查表单', icon: 'none' })
       return
-    }
-    if (name.length > 20) {
-      wx.showToast({ title: '菜名最多 20 个字', icon: 'none' })
-      return
-    }
-    if (!priceText || !isFinite(price) || price < 0 || price > 999) {
-      wx.showToast({ title: '价格需要是 0-999 的数字', icon: 'none' })
-      return
-    }
-    const costText = String(this.data.cost || '').trim()
-    const cost = costText ? Number(costText) : 0
-    if (!isFinite(cost) || cost < 0 || cost > 999) {
-      wx.showToast({ title: '成本需要是 0-999 的数字', icon: 'none' })
-      return
-    }
-    if (!this.data.categoryId) {
-      wx.showToast({ title: '先选一个分类', icon: 'none' })
-      return
-    }
-    const stockText = String(this.data.stock || '').trim()
-    const stock = Number(stockText)
-    if (!/^-?\d+$/.test(stockText) || stock < -1 || stock > 9999) {
-      wx.showToast({ title: '库存填 -1 或 0-9999 的整数', icon: 'none' })
-      return
-    }
-    if (!this.data.selectedMeals.length) {
-      wx.showToast({ title: '至少选一个餐次', icon: 'none' })
-      return
-    }
-
-    const addons = this.data.addons
-      .filter(addon => addon.name.trim())
-      .slice(0, 10)
-      .map((addon, index) => ({
-        // 重新编号，避免删掉再加后 id 重复
-        id: `a${index + 1}`,
-        name: addon.name.trim().slice(0, 10),
-        price: Math.min(999, Math.max(0, Number(addon.price) || 0))
-      }))
-
-    const payload: DishInput = {
-      id: this.data.id || undefined,
-      name,
-      desc: this.data.desc.trim(),
-      price,
-      cost,
-      priceBase: this.data.priceBase,
-      categoryId: this.data.categoryId,
-      tags: splitDishList(this.data.tagsText, 5, 8),
-      spicyLevels: splitDishList(this.data.spicyText, 5, 4),
-      addons,
-      color: this.data.colors[this.data.colorIndex],
-      meals: this.data.selectedMeals,
-      status: this.data.status as DishInput['status'],
-      stock,
-      stockBase: this.data.stockBase,
-      isRecommended: this.data.isRecommended,
-      image: this.data.image,
-      recipe: this.data.recipe.trim(),
-      ingredients: this.data.ingredientsText
-        .split('\n')
-        .map(line => line.trim().slice(0, 30))
-        .filter(Boolean)
-        .slice(0, 15),
-      allergens: splitDishList(this.data.allergensText, 6, 10)
     }
 
     this.setData({ saving: true })
     try {
       await saveDish(payload)
-      wx.showToast({ title: '已保存', icon: 'none' })
-      backAfter(500)
     } catch (e: any) {
+      this.setData({ saving: false })
       wx.showToast({
         title: String((e && e.message) || '保存失败').slice(0, 40),
         icon: 'none'
       })
-    } finally {
-      this.setData({ saving: false })
+      return
     }
+    // 成功后保持 saving 直到返回上一页：500ms 窗口内连点会重复创建菜品或把库存增量叠加两次
+    wx.showToast({ title: '已保存', icon: 'none' })
+    backAfter(500)
   },
 
   onCopyDish() {
-    if (!this.data.id) {
+    if (
+      !this.data.id ||
+      this.data.saving ||
+      this.data.deleting ||
+      this.data.uploading
+    ) {
       return
     }
     wx.redirectTo({
@@ -595,7 +563,11 @@ Page({
   },
 
   async onDelete() {
-    if (!this.data.id || this.data.deleting) {
+    if (!this.data.id || this.data.deleting || this.data.saving) {
+      return
+    }
+    if (this.data.uploading) {
+      wx.showToast({ title: '图片上传中，稍等一下', icon: 'none' })
       return
     }
     const res: any = await wx.showModal({
