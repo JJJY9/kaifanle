@@ -2006,17 +2006,32 @@ function mergeFavoritesCloud(
   const ids = Object.keys(favAt)
     .filter(id => (favAt[id] || 0) > (removedAt[id] || 0))
     .sort((x, y) => (favAt[x] || 0) - (favAt[y] || 0))
+  // 与云函数一致：超过 300 条保留最近收藏的
+  if (ids.length > 300) {
+    ids.splice(0, ids.length - 300)
+  }
   const times: Record<string, number> = {}
   ids.forEach(id => {
     times[id] = favAt[id]
   })
   const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000
-  const removed: Record<string, number> = {}
+  let removed: Record<string, number> = {}
   Object.keys(removedAt).forEach(id => {
     if ((removedAt[id] || 0) >= (favAt[id] || 0) && removedAt[id] > cutoff) {
       removed[id] = removedAt[id]
     }
   })
+  const removedKeys = Object.keys(removed)
+  if (removedKeys.length > 300) {
+    const next: Record<string, number> = {}
+    removedKeys
+      .sort((x, y) => removed[x] - removed[y])
+      .slice(removedKeys.length - 300)
+      .forEach(id => {
+        next[id] = removed[id]
+      })
+    removed = next
+  }
   return { ids, times, removed, updatedAt: 0 }
 }
 
@@ -3291,7 +3306,10 @@ export async function getMySpecialDays(
   windowDays?: number
 ): Promise<SpecialDays> {
   await delay(60)
-  const days = Number(windowDays) > 0 ? Math.min(30, Math.round(windowDays)) : 4
+  const days =
+    Number(windowDays) > 0
+      ? Math.max(1, Math.min(30, Math.round(Number(windowDays))))
+      : 4
   return collectDemoSpecialDays(days)
 }
 

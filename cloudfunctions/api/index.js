@@ -684,12 +684,18 @@ function clampSyncTimestamp(value) {
   return at
 }
 
+const MAX_FAVORITES = 300
+
 function normalizeFavorites(data) {
   const input = data && typeof data === 'object' ? data : {}
   const ids = []
   ;(Array.isArray(input.ids) ? input.ids : []).forEach(id => {
     const value = String(id || '').trim().slice(0, 100)
-    if (value && ids.indexOf(value) === -1 && ids.length < 300) {
+    if (
+      value &&
+      ids.indexOf(value) === -1 &&
+      ids.length < MAX_FAVORITES
+    ) {
       ids.push(value)
     }
   })
@@ -708,7 +714,7 @@ function normalizeFavorites(data) {
       ? input.removed
       : {}
   Object.keys(removedInput)
-    .slice(0, 300)
+    .slice(0, MAX_FAVORITES)
     .forEach(key => {
       const id = String(key || '').trim().slice(0, 100)
       const at = clampSyncTimestamp(removedInput[key])
@@ -742,20 +748,36 @@ function mergeFavorites(a, b) {
       }
     })
   })
-  const ids = Object.keys(favAt)
+  // 与 normalizeFavorites 的 300 条上限对齐：超出时保留最近收藏的条目，
+  // 否则写入的文档会在下次读取时被截掉较新的收藏
+  let ids = Object.keys(favAt)
     .filter(id => (favAt[id] || 0) > (removedAt[id] || 0))
     .sort((x, y) => (favAt[x] || 0) - (favAt[y] || 0))
+  if (ids.length > MAX_FAVORITES) {
+    ids = ids.slice(ids.length - MAX_FAVORITES)
+  }
   const times = {}
   ids.forEach(id => {
     times[id] = favAt[id]
   })
   const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000
-  const removed = {}
+  let removed = {}
   Object.keys(removedAt).forEach(id => {
     if ((removedAt[id] || 0) >= (favAt[id] || 0) && removedAt[id] > cutoff) {
       removed[id] = removedAt[id]
     }
   })
+  const removedKeys = Object.keys(removed)
+  if (removedKeys.length > MAX_FAVORITES) {
+    const next = {}
+    removedKeys
+      .sort((x, y) => removed[x] - removed[y])
+      .slice(removedKeys.length - MAX_FAVORITES)
+      .forEach(id => {
+        next[id] = removed[id]
+      })
+    removed = next
+  }
   return { ids, times, removed }
 }
 
@@ -948,10 +970,9 @@ function mergeEaten(a, b) {
     Object.keys(item.map || {}).forEach(id => {
       const at = Number(item.map[id] || 0)
       const op = Number((item.ops || {})[id] || 0)
-      if (
-        op > (eatOp[id] || -1) ||
-        (op === (eatOp[id] || -1) && at > (eatAt[id] || 0))
-      ) {
+      // 0 也是合法的操作时间戳（老数据没有 ops），不能当作缺省值处理
+      const prevOp = eatOp[id] === undefined ? -1 : eatOp[id]
+      if (op > prevOp || (op === prevOp && at > (eatAt[id] || 0))) {
         eatAt[id] = at
         eatOp[id] = op
       }

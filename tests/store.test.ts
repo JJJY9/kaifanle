@@ -574,3 +574,49 @@ test('eaten 拉取返回较旧文档不会回退已推进的同步基准', async
     Date.now = realNow
   }
 })
+
+test('favorites 合并超过 300 条上限：只保留最近收藏与最近墓碑', () => {
+  const ids: string[] = []
+  const times: Record<string, number> = {}
+  for (let i = 1; i <= 305; i++) {
+    ids.push(`d${i}`)
+    times[`d${i}`] = i
+  }
+  const removed: Record<string, number> = {}
+  const base = Date.now() - 5000
+  for (let i = 1; i <= 305; i++) {
+    removed[`gone${i}`] = base + i
+  }
+  const merged = mergeFavoriteState(
+    { ids, times, removed },
+    { ids: ['extra'], times: { extra: 100000 }, removed: {} }
+  )
+  assert.equal(merged.ids.length, 300)
+  assert.equal(merged.ids[0], 'd7')
+  assert.equal(merged.ids[merged.ids.length - 1], 'extra')
+  assert.equal(merged.ids.indexOf('d1'), -1)
+  assert.equal(merged.times.extra, 100000)
+  assert.equal(Object.keys(merged.removed).length, 300)
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(merged.removed, 'gone1'),
+    false
+  )
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(merged.removed, 'gone305'),
+    true
+  )
+})
+
+test('eaten 合并：老数据 ops 为 0 时保留较大餐期，不被较小餐期覆盖', () => {
+  const merged = mergeEatenPure(
+    { map: { d01: 2000 }, ops: { d01: 0 }, removed: {} },
+    { map: { d01: 1000 }, ops: { d01: 0 }, removed: {} }
+  )
+  assert.equal(merged.map.d01, 2000)
+  assert.equal(merged.ops.d01, 0)
+  const reversed = mergeEatenPure(
+    { map: { d01: 1000 }, ops: { d01: 0 }, removed: {} },
+    { map: { d01: 2000 }, ops: { d01: 0 }, removed: {} }
+  )
+  assert.equal(reversed.map.d01, 2000)
+})

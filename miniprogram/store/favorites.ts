@@ -10,6 +10,8 @@ const FAVORITES_SYNC_KEY = 'kfl_favorites_sync_v1'
 const SYNC_DEBOUNCE = 1200
 const SYNC_PULL_TTL = 60 * 1000
 const SYNC_TOMBSTONE_TTL = 90 * 24 * 60 * 60 * 1000
+// 与云函数 normalizeFavorites 的 300 条上限保持一致
+export const MAX_FAVORITES = 300
 
 export interface FavoriteState {
   ids: string[]
@@ -41,17 +43,32 @@ export function mergeFavoriteState(
   const ids = Object.keys(favAt)
     .filter(id => (favAt[id] || 0) > (removedAt[id] || 0))
     .sort((x, y) => (favAt[x] || 0) - (favAt[y] || 0))
+  // 超过上限时保留最近收藏的，与云端合并结果保持一致
+  if (ids.length > MAX_FAVORITES) {
+    ids.splice(0, ids.length - MAX_FAVORITES)
+  }
   const times: Record<string, number> = {}
   ids.forEach(id => {
     times[id] = favAt[id]
   })
   const cutoff = Date.now() - SYNC_TOMBSTONE_TTL
-  const removed: Record<string, number> = {}
+  let removed: Record<string, number> = {}
   Object.keys(removedAt).forEach(id => {
     if ((removedAt[id] || 0) >= (favAt[id] || 0) && removedAt[id] > cutoff) {
       removed[id] = removedAt[id]
     }
   })
+  const removedKeys = Object.keys(removed)
+  if (removedKeys.length > MAX_FAVORITES) {
+    const next: Record<string, number> = {}
+    removedKeys
+      .sort((x, y) => removed[x] - removed[y])
+      .slice(removedKeys.length - MAX_FAVORITES)
+      .forEach(id => {
+        next[id] = removed[id]
+      })
+    removed = next
+  }
   return { ids, times, removed }
 }
 

@@ -3000,6 +3000,88 @@ async function run() {
   res = await call('getEaten', {}, 'stranger-openid')
   assert.deepStrictEqual(res.data.map, {})
 
+  // 旧数据没有 ops（操作时间视为 0）：合并时较大餐期不能被较小餐期覆盖
+  res = await call('getEaten', {}, 'legacy-sync-openid')
+  assert.strictEqual(Number(res.data.updatedAt), 0)
+  const legacyLaterAt = Date.now()
+  const legacyEarlierAt = legacyLaterAt - 1000
+  res = await call(
+    'saveEaten',
+    { map: { d21: legacyLaterAt }, baseUpdatedAt: 0 },
+    'legacy-sync-openid'
+  )
+  assert.strictEqual(res.data.map.d21, legacyLaterAt)
+  res = await call(
+    'saveEaten',
+    {
+      map: { d21: legacyEarlierAt },
+      baseUpdatedAt: Number(res.data.updatedAt)
+    },
+    'legacy-sync-openid'
+  )
+  assert.strictEqual(res.data.map.d21, legacyLaterAt)
+  // ops 相同（非 0）时同样按较大的餐期保留
+  res = await call(
+    'saveEaten',
+    {
+      map: { d22: legacyLaterAt },
+      ops: { d22: 500 },
+      baseUpdatedAt: Number(res.data.updatedAt)
+    },
+    'legacy-sync-openid'
+  )
+  assert.strictEqual(res.data.map.d22, legacyLaterAt)
+  res = await call(
+    'saveEaten',
+    {
+      map: { d22: legacyEarlierAt },
+      ops: { d22: 500 },
+      baseUpdatedAt: Number(res.data.updatedAt)
+    },
+    'legacy-sync-openid'
+  )
+  assert.strictEqual(res.data.map.d22, legacyLaterAt)
+
+  // 收藏合并超过 300 条上限：保留最近收藏的，读回结果一致
+  const capIds = []
+  const capTimes = {}
+  for (let i = 1; i <= 300; i++) {
+    const id = `cap-${String(i).padStart(3, '0')}`
+    capIds.push(id)
+    capTimes[id] = 1000 + i
+  }
+  res = await call(
+    'saveFavorites',
+    { ids: capIds, times: capTimes, baseUpdatedAt: 0 },
+    'fav-cap-openid'
+  )
+  assert.strictEqual(res.data.ids.length, 300)
+  const capExtraIds = []
+  const capExtraTimes = {}
+  for (let i = 1; i <= 5; i++) {
+    const id = `new-${i}`
+    capExtraIds.push(id)
+    capExtraTimes[id] = 10000 + i
+  }
+  res = await call(
+    'saveFavorites',
+    {
+      ids: capExtraIds,
+      times: capExtraTimes,
+      removed: {},
+      baseUpdatedAt: Number(res.data.updatedAt)
+    },
+    'fav-cap-openid'
+  )
+  assert.strictEqual(res.data.ids.length, 300)
+  assert.ok(res.data.ids.indexOf('new-1') > -1)
+  assert.ok(res.data.ids.indexOf('cap-006') > -1)
+  assert.ok(res.data.ids.indexOf('cap-001') === -1)
+  res = await call('getFavorites', {}, 'fav-cap-openid')
+  assert.strictEqual(res.data.ids.length, 300)
+  assert.ok(res.data.ids.indexOf('new-5') > -1)
+  assert.ok(res.data.ids.indexOf('cap-001') === -1)
+
   // 旧客户端不带日期字段：不能清空已保存的日期
   res = await call(
     'saveMyProfile',
