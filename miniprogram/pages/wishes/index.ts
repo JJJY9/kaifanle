@@ -6,16 +6,14 @@ import {
   getWishes,
   updateWish
 } from '../../services/api'
-import { formatDate } from '../../utils/format'
 import { normalizePlanDate } from '../../utils/wish-date'
-
-const STATUS_TEXT: Record<WishStatus, string> = {
-  pending: '待安排',
-  planned: '已安排',
-  done: '已吃上'
-}
+import { buildWishView, filterWishView } from '../../utils/wish-view'
 
 const REPLY_PHRASES = ['收到，安排上', '周末给你做', '再等等我']
+
+function errText(err: any, fallback: string): string {
+  return String((err && err.message) || fallback).slice(0, 40)
+}
 
 Page({
   data: {
@@ -29,10 +27,12 @@ Page({
     loading: true,
     loadFailed: false,
     submitting: false,
+    actionBusy: false,
     deletingId: ''
   },
 
   _loadSeq: 0,
+  _actionBusy: false,
 
   onShow() {
     this.load()
@@ -42,6 +42,14 @@ Page({
     this.load().then(() => wx.stopPullDownRefresh())
   },
 
+  applyWishList(rawWishes: any[]) {
+    const view = buildWishView(rawWishes, Date.now())
+    this.setData(
+      { wishes: view.wishes, filters: view.filters },
+      () => this.applyFilter()
+    )
+  },
+
   async load() {
     const seq = ++this._loadSeq
     try {
@@ -49,60 +57,12 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
-      const today = new Date()
-      const todayUtc = Date.UTC(
-        today.getFullYear(),
-        today.getMonth(),
-        today.getDate()
-      )
-      const countdownText = (date: string) => {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) {
-          return ''
-        }
-        const parts = String(date).split('-').map(Number)
-        const target = Date.UTC(parts[0], parts[1] - 1, parts[2])
-        const diff = Math.round((target - todayUtc) / 86400000)
-        if (diff === 0) {
-          return '今天安排'
-        }
-        if (diff === 1) {
-          return '明天安排'
-        }
-        if (diff > 1) {
-          return `还有 ${diff} 天`
-        }
-        return `已过 ${-diff} 天`
-      }
-      const view = wishes.map(wish => ({
-        ...wish,
-        statusText: STATUS_TEXT[wish.status] || wish.status,
-        dateText: formatDate(wish.createdAt),
-        planCountdown:
-          wish.status === 'done' ? '' : countdownText(wish.plannedDate)
-      }))
-      const filters = [
-        { key: 'all', label: '全部', count: view.length },
-        {
-          key: 'pending',
-          label: '待安排',
-          count: view.filter(wish => wish.status === 'pending').length
-        },
-        {
-          key: 'planned',
-          label: '已安排',
-          count: view.filter(wish => wish.status === 'planned').length
-        },
-        {
-          key: 'done',
-          label: '已吃上',
-          count: view.filter(wish => wish.status === 'done').length
-        }
-      ]
+      const view = buildWishView(wishes, Date.now())
       this.setData(
         {
-          wishes: view,
-          filters,
-          isAdmin: me.isAdmin,
+          wishes: view.wishes,
+          filters: view.filters,
+          isAdmin: Boolean(me && me.isAdmin),
           loading: false,
           loadFailed: false
         },
@@ -131,12 +91,8 @@ Page({
   },
 
   applyFilter() {
-    const filter = this.data.filter
     this.setData({
-      display:
-        filter === 'all'
-          ? this.data.wishes.slice()
-          : this.data.wishes.filter(wish => wish.status === filter)
+      display: filterWishView(this.data.wishes, this.data.filter)
     })
   },
 
@@ -153,18 +109,43 @@ Page({
   },
 
   onContent(e: any) {
-    this.setData({ content: e.detail.value })
+    this.setData({ content: String((e && e.detail && e.detail.value) || '') })
   },
 
   onPreset(e: any) {
-    this.setData({ content: e.currentTarget.dataset.text })
+    this.setData({
+      content: String((e && e.currentTarget && e.currentTarget.dataset.text) || '')
+    })
+  },
+
+  // 管理员/撤回等操作共用一把忙锁：从弹确认框之前就占住，
+  // 避免连点弹出多个弹窗，或「安排/吃上了/回一句/删除」互相抢跑
+  beginAction(): boolean {
+    if (this._actionBusy) {
+      return false
+    }
+    this._actionBusy = true
+    this.setData({ actionBusy: true })
+    return true
+  },
+
+  endAction() {
+    this._actionBusy = false
+    this.setData({ actionBusy: false })
+  },
+
+  removeLocalWish(id: string) {
+    const remaining = (this.data.wishes || []).filter(
+      (wish: any) => wish.id !== id
+    )
+    this.applyWishList(remaining)
   },
 
   async onSubmit() {
     if (this.data.submitting) {
       return
     }
-    const content = this.data.content.trim()
+    const content = String(this.data.content || '').trim()
     if (!content) {
       wx.showToast({ title: '先写点什么', icon: 'none' })
       return
@@ -174,10 +155,10 @@ Page({
       await createWish(content)
       this.setData({ content: '' })
       wx.showToast({ title: '许愿成功', icon: 'none' })
-      this.load()
+      await this.load()
     } catch (e: any) {
       wx.showToast({
-        title: String((e && e.message) || '许愿失败').slice(0, 40),
+        title: errText(e, '许愿失败'),
         icon: 'none'
       })
     } finally {
@@ -215,134 +196,188 @@ Page({
   },
 
   async onPlan(e: any) {
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '安排这个愿望',
-      editable: true,
-      placeholderText: '比如：明天晚餐',
-      confirmText: '安排',
-      cancelText: '再想想'
-    })
-    if (!res.confirm) {
-      return
-    }
-    const plannedDate = normalizePlanDate(String(res.content || ''))
-    if (!plannedDate) {
-      wx.showToast({
-        title: '请填日期，比如 2026-11-09 或「明天」',
-        icon: 'none'
-      })
+    if (!this.beginAction()) {
       return
     }
     try {
+      const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+      if (!id) {
+        return
+      }
+      let res: any
+      try {
+        res = await wx.showModal({
+          title: '安排这个愿望',
+          editable: true,
+          placeholderText: '比如：明天晚餐',
+          confirmText: '安排',
+          cancelText: '再想想'
+        })
+      } catch (err) {
+        return
+      }
+      if (!res || !res.confirm) {
+        return
+      }
+      const plannedDate = normalizePlanDate(String(res.content || ''))
+      if (!plannedDate) {
+        wx.showToast({
+          title: '请填日期，比如 2026-11-09 或「明天」',
+          icon: 'none'
+        })
+        return
+      }
       await updateWish({ id, status: 'planned', plannedDate })
       wx.showToast({ title: '已安排', icon: 'none' })
-      this.load()
+      await this.load()
     } catch (err: any) {
       wx.showToast({
-        title: String((err && err.message) || '操作失败').slice(0, 40),
+        title: errText(err, '操作失败'),
         icon: 'none'
       })
+    } finally {
+      this.endAction()
     }
   },
 
   async onDone(e: any) {
-    const id = e.currentTarget.dataset.id
+    if (!this.beginAction()) {
+      return
+    }
     try {
+      const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+      if (!id) {
+        return
+      }
       await updateWish({ id, status: 'done' })
       wx.showToast({ title: '记下了', icon: 'none' })
-      this.load()
+      await this.load()
     } catch (err: any) {
       wx.showToast({
-        title: String((err && err.message) || '操作失败').slice(0, 40),
+        title: errText(err, '操作失败'),
         icon: 'none'
       })
+    } finally {
+      this.endAction()
     }
   },
 
   async onDeleteWish(e: any) {
-    if (this.data.deletingId) {
+    if (!this.beginAction()) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const res: any = await wx.showModal({
-      title: '撤回这个愿望？',
-      content: '撤回后就从许愿池里消失了。',
-      confirmText: '撤回',
-      cancelText: '留着'
-    })
-    if (!res.confirm) {
+    const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+    if (!id) {
+      this.endAction()
       return
     }
     this.setData({ deletingId: id })
     try {
-      await deleteWish(id)
-      wx.showToast({ title: '已撤回', icon: 'none' })
-      this.load()
-    } catch (err: any) {
-      wx.showToast({
-        title: String((err && err.message) || '撤回失败').slice(0, 40),
-        icon: 'none'
-      })
+      let res: any
+      try {
+        res = await wx.showModal({
+          title: '撤回这个愿望？',
+          content: '撤回后就从许愿池里消失了。',
+          confirmText: '撤回',
+          cancelText: '留着'
+        })
+      } catch (err) {
+        return
+      }
+      if (!res || !res.confirm) {
+        return
+      }
+      try {
+        await deleteWish(id)
+        wx.showToast({ title: '已撤回', icon: 'none' })
+        // 先本地移除再静默刷新，刷新失败也不会残留已删掉的愿望
+        this.removeLocalWish(id)
+        await this.load()
+      } catch (err: any) {
+        wx.showToast({
+          title: errText(err, '撤回失败'),
+          icon: 'none'
+        })
+      }
     } finally {
       this.setData({ deletingId: '' })
+      this.endAction()
     }
   },
 
   onMakeDish(e: any) {
-    const name = String(e.currentTarget.dataset.content || '')
+    const name = String(
+      (e && e.currentTarget && e.currentTarget.dataset.content) || ''
+    )
       .trim()
       .slice(0, 12)
     if (!name) {
       return
     }
+    const url = '/pages/dish-edit/index?name=' + encodeURIComponent(name)
     wx.navigateTo({
-      url: '/pages/dish-edit/index?name=' + encodeURIComponent(name)
+      url,
+      fail: () => {
+        wx.redirectTo({ url })
+      }
     })
   },
 
   async onReply(e: any) {
-    const id = e.currentTarget.dataset.id
-    const wish = (this.data.wishes || []).find((item: any) => item.id === id)
-    let draft = wish && wish.reply ? String(wish.reply) : ''
-    if (!draft) {
-      try {
-        const sheet: any = await wx.showActionSheet({
-          itemList: REPLY_PHRASES.concat('自己写')
-        })
-        const index = Number(sheet.tapIndex)
-        if (index >= 0 && index < REPLY_PHRASES.length) {
-          draft = REPLY_PHRASES[index]
-        }
-      } catch (err) {
-        return
-      }
-    }
-    const res: any = await wx.showModal({
-      title: '回一句',
-      editable: true,
-      content: draft,
-      placeholderText: '比如：周末给你做！',
-      confirmText: '回复',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
-      return
-    }
-    const reply = String(res.content || '').trim().slice(0, 50)
-    if (!reply) {
-      wx.showToast({ title: '没写内容', icon: 'none' })
+    if (!this.beginAction()) {
       return
     }
     try {
+      const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
+      if (!id) {
+        return
+      }
+      const wish = (this.data.wishes || []).find((item: any) => item.id === id)
+      let draft = wish && wish.reply ? String(wish.reply) : ''
+      if (!draft) {
+        try {
+          const sheet: any = await wx.showActionSheet({
+            itemList: REPLY_PHRASES.concat('自己写')
+          })
+          const index = Number(sheet && sheet.tapIndex)
+          if (Number.isInteger(index) && index >= 0 && index < REPLY_PHRASES.length) {
+            draft = REPLY_PHRASES[index]
+          }
+        } catch (err) {
+          return
+        }
+      }
+      let res: any
+      try {
+        res = await wx.showModal({
+          title: '回一句',
+          editable: true,
+          content: draft,
+          placeholderText: '比如：周末给你做！',
+          confirmText: '回复',
+          cancelText: '算了'
+        })
+      } catch (err) {
+        return
+      }
+      if (!res || !res.confirm) {
+        return
+      }
+      const reply = String(res.content || '').trim().slice(0, 50)
+      if (!reply) {
+        wx.showToast({ title: '没写内容', icon: 'none' })
+        return
+      }
       await updateWish({ id, reply })
       wx.showToast({ title: '已回复', icon: 'none' })
-      this.load()
+      await this.load()
     } catch (err: any) {
       wx.showToast({
-        title: String((err && err.message) || '回复失败').slice(0, 40),
+        title: errText(err, '回复失败'),
         icon: 'none'
       })
+    } finally {
+      this.endAction()
     }
   }
 })

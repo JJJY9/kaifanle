@@ -302,6 +302,18 @@ async function getCategoryDoc(id) {
   }
 }
 
+async function getWishDoc(id) {
+  try {
+    const res = await db.collection('wishes').doc(id).get()
+    return res.data
+  } catch (e) {
+    if (isMissingDocError(e)) {
+      throw new Error('愿望不存在')
+    }
+    throw e
+  }
+}
+
 async function getConfig() {
   try {
     const res = await db.collection('config').doc(CONFIG_ID).get()
@@ -4466,8 +4478,7 @@ async function updateWish(payload, openid) {
   if (!id) {
     throw new Error('缺少愿望 ID')
   }
-  const res = await db.collection('wishes').doc(id).get()
-  const wish = res.data
+  const wish = await getWishDoc(id)
   const data = {}
   if (payload.status !== undefined) {
     if (WISH_STATUS.indexOf(payload.status) === -1) {
@@ -4476,10 +4487,10 @@ async function updateWish(payload, openid) {
     data.status = payload.status
   }
   if (payload.plannedDate !== undefined) {
-    data.plannedDate = String(payload.plannedDate || '').slice(0, 20)
+    data.plannedDate = String(payload.plannedDate || '').trim().slice(0, 20)
   }
   if (payload.reply !== undefined) {
-    const reply = String(payload.reply || '').slice(0, 50)
+    const reply = String(payload.reply || '').trim().slice(0, 50)
     await checkContentSafety(openid, reply)
     data.reply = reply
   }
@@ -4493,8 +4504,7 @@ async function deleteWish(payload, openid) {
   if (!id) {
     throw new Error('缺少愿望 ID')
   }
-  const res = await db.collection('wishes').doc(id).get()
-  const wish = res.data
+  const wish = await getWishDoc(id)
   const admin = await isAdminOpenid(openid)
   if (!admin) {
     if (wish._openid !== openid) {

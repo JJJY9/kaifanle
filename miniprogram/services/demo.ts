@@ -1817,13 +1817,13 @@ export async function initDb(): Promise<InitResult> {
 export async function createWish(content: string): Promise<Wish> {
   await delay(80)
   const text = String(content || '').trim()
-  if (!text) {
-    throw new Error('愿望不能为空')
+  if (!text || text.length > 50) {
+    throw new Error('愿望需要 1-50 个字')
   }
   const now = Date.now()
   const wish: Wish = {
     id: `w${now}`,
-    content: text.slice(0, 50),
+    content: text,
     status: 'pending',
     plannedDate: '',
     reply: '',
@@ -1868,13 +1868,16 @@ export async function updateWish(payload: {
     throw new Error('愿望不存在')
   }
   if (payload.status) {
+    if (payload.status !== 'pending' && payload.status !== 'planned' && payload.status !== 'done') {
+      throw new Error('愿望状态不正确')
+    }
     wish.status = payload.status
   }
   if (payload.plannedDate !== undefined) {
-    wish.plannedDate = payload.plannedDate.slice(0, 20)
+    wish.plannedDate = String(payload.plannedDate || '').trim().slice(0, 20)
   }
   if (payload.reply !== undefined) {
-    wish.reply = payload.reply.slice(0, 50)
+    wish.reply = String(payload.reply || '').trim().slice(0, 50)
   }
   wish.updatedAt = Date.now()
   saveWishes()

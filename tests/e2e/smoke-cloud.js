@@ -1845,6 +1845,48 @@ async function run() {
   res = await call('deleteWish', { id: tempWishId }, 'girl-openid')
   assert.strictEqual(res.ok, true)
 
+  // 缺失愿望报「愿望不存在」；读取瞬时失败原样上抛且不改不删
+  res = await call('updateWish', { id: 'no-such-wish', status: 'done' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('愿望不存在') > -1)
+  res = await call('deleteWish', { id: 'no-such-wish' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('愿望不存在') > -1)
+  const failWishRead = name => {
+    if (name === 'wishes') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failWishRead
+  }
+  beforeDocGet = failWishRead
+  res = await call('updateWish', { id: wishId, status: 'done' }, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  beforeDocGet = failWishRead
+  res = await call('deleteWish', { id: wishId }, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  res = await call('getWishes', {}, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  const stillWish = res.data.find(item => item.id === wishId)
+  assert.ok(stillWish && stillWish.status === 'planned')
+
+  // 回复去空白、日期去空白后落库；空白回复不会误写
+  res = await call(
+    'updateWish',
+    { id: wishId, plannedDate: '  2026-12-20  ', reply: '  收到啦  ' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.plannedDate, '2026-12-20')
+  assert.strictEqual(res.data.reply, '收到啦')
+  res = await call('updateWish', { id: wishId, reply: '   ' }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.reply, '')
+
   // 营业设置：非管理员不能改；关掉的餐次不能下单；截单时间后不能下单
   res = await call(
     'updateBusiness',

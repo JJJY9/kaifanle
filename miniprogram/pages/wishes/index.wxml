@@ -11,6 +11,7 @@
         placeholder="比如：想吃番茄牛腩饭"
         value="{{content}}"
         maxlength="50"
+        disabled="{{submitting}}"
         bindinput="onContent"
       />
       <view
@@ -65,31 +66,31 @@
       <view wx:if="{{isAdmin}}" class="wish-actions" catchlongpress="onWishActionsLongpress">
         <view
           wx:if="{{item.status === 'pending'}}"
-          class="wish-btn"
+          class="wish-btn {{actionBusy ? 'disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onPlan"
         >安排</view>
         <view
           wx:if="{{item.status !== 'done'}}"
-          class="wish-btn primary"
+          class="wish-btn primary {{actionBusy ? 'disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onDone"
         >吃上了</view>
         <view
-          class="wish-btn"
+          class="wish-btn {{actionBusy ? 'disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onReply"
         >回一句</view>
         <view
-          class="wish-btn"
+          class="wish-btn {{actionBusy ? 'disabled' : ''}}"
           data-content="{{item.content}}"
           bindtap="onMakeDish"
         >做成菜</view>
         <view
-          class="wish-btn danger"
+          class="wish-btn danger {{actionBusy ? 'disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onDeleteWish"
-        >删除</view>
+        >{{deletingId === item.id ? '删除中…' : '删除'}}</view>
       </view>
       <view wx:if="{{!isAdmin && item.status === 'pending'}}" class="wish-actions" catchlongpress="onWishActionsLongpress">
         <view

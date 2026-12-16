@@ -17,6 +17,7 @@
     "miniprogram/utils/receipt.ts",
     "miniprogram/utils/canvas-text.ts",
     "miniprogram/utils/wish-date.ts",
+    "miniprogram/utils/wish-view.ts",
     "miniprogram/utils/week-menu.ts",
     "miniprogram/utils/week-view.ts",
     "miniprogram/utils/dish-parse.ts",
