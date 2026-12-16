@@ -311,6 +311,24 @@ if (fs.existsSync(apiPath) && fs.existsSync(demoPath)) {
   }
 }
 
+// 8.7 导航 API 与 tabBar 的一致性：navigateTo/redirectTo 不能指向 tabBar 页，
+//     switchTab 只能指向 tabBar 页且不能带 query 参数
+const navRefs = require('./nav-refs')
+const tabPages = ((appJson.tabBar && appJson.tabBar.list) || []).map(
+  item => item.pagePath
+)
+for (const file of files.filter(
+  f => f.endsWith('.ts') && !f.endsWith('.d.ts')
+)) {
+  const problems = navRefs.checkNavCalls(
+    fs.readFileSync(file, 'utf8'),
+    tabPages
+  )
+  for (const problem of problems) {
+    errors.push(`${path.relative(ROOT, file)}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
