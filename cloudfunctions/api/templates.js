@@ -34,6 +34,14 @@ function pad(n) {
   return n < 10 ? '0' + n : String(n)
 }
 
+// 订阅消息 thing 类型不允许换行等异常空白（否则接口报 47003 整条发送失败），
+// 统一压成单行再去截断
+function oneLine(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 // 云函数运行环境默认 UTC，这里统一按北京时间格式化
 function formatTime(ts) {
   const d = new Date(ts + 8 * 60 * 60 * 1000)
@@ -54,7 +62,7 @@ function formatTime(ts) {
 
 function summary(items) {
   const names = (items || []).map(
-    item => `${item.name}×${item.qty}`
+    item => `${oneLine(item && item.name)}×${item && item.qty}`
   )
   if (!names.length) {
     return '一份好吃的'
@@ -71,7 +79,7 @@ function newOrderData(order) {
     thing11: { value: summary(order.items) },
     number2: { value: String(Number(order.no)) },
     amount3: { value: '¥' + Number(order.amount).toFixed(2) },
-    thing4: { value: (order.note || '没有备注').slice(0, 20) },
+    thing4: { value: oneLine(order.note || '没有备注').slice(0, 20) },
     time36: { value: formatTime(order.createdAt) }
   }
 }

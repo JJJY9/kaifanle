@@ -83,7 +83,9 @@ export function buildOrdersView(
       noteText: note.length > 40 ? note.slice(0, 40) + '…' : note,
       groupKey,
       groupDateText: groupKey ? groupKey.slice(5) : '',
-      dateText: groupKey ? dateLabel(groupKey) : '—',
+      // 相对日期与 isPreorder / waitedText 统一使用调用方传入的 today，
+      // 不直接读系统时钟：页面跨零点仍按同一基准展示，单测也不会随日期漂移
+      dateText: groupKey ? dateLabel(groupKey, today || dateInputString()) : '—',
       isPreorder: Boolean(groupKey) && groupKey > today,
       summary: itemSummary(
         items.map(item => String(item.name || '')).filter(Boolean)

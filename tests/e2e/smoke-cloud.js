@@ -806,6 +806,19 @@ async function run() {
     sentMessages[0].data.thing11.value.includes('番茄牛腩饭')
   )
 
+  // 模板字段压成单行：备注换行/多余空白不会让订阅消息报 47003 整条失败
+  const tplData = templates.newOrderData({
+    items: [{ name: '番茄牛腩饭\n加蛋', qty: 2 }],
+    no: '007',
+    amount: 40,
+    note: '多放辣\n少放盐   谢谢',
+    createdAt: Date.now()
+  })
+  assert.strictEqual(tplData.thing4.value.indexOf('\n'), -1)
+  assert.ok(tplData.thing4.value.length <= 20)
+  assert.strictEqual(tplData.thing11.value.indexOf('\n'), -1)
+  assert.ok(tplData.thing11.value.length <= 20)
+
   res = await call('getOrders', {}, 'girl-openid')
   assert.strictEqual(res.data.length, 1)
 
@@ -894,6 +907,10 @@ async function run() {
 
   res = await call('updateOrderStatus', { id: created.data.id, status: 'accepted' }, 'girl-openid')
   assert.strictEqual(res.ok, false)
+  // 缺失订单统一报「订单不存在」而不是底层数据库错误
+  res = await call('updateOrderStatus', { id: 'no-such-order', status: 'accepted' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('订单不存在') > -1)
 
   res = await call('updateOrderStatus', { id: created.data.id, status: 'accepted' }, 'admin-openid')
   assert.strictEqual(res.ok, true)
@@ -2297,6 +2314,24 @@ async function run() {
   res = await call('getDish', { id: limitedId }, 'admin-openid')
   assert.strictEqual(res.data.stock, 5)
 
+  // 长备注不能把地址/规格挤出审核范围（拼接串此前截断 500 字，靠后的违规地址会漏审）
+  res = await call(
+    'createOrder',
+    {
+      items: [{ dishId: limitedId, qty: 1, specs: [], note: '好'.repeat(400) }],
+      meal: 'lunch',
+      expectedTime: '12:00',
+      mode: '在家吃',
+      note: '要'.repeat(100),
+      address: '违规地址'
+    },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('内容') > -1)
+  res = await call('getDish', { id: limitedId }, 'admin-openid')
+  assert.strictEqual(res.data.stock, 5)
+
   // 写单失败时，已经扣掉的库存要回补
   beforeAdd = name => {
     if (name === 'orders') {
@@ -2392,6 +2427,27 @@ async function run() {
   assert.strictEqual(goneOrder.ok, true)
   res = await call('deleteDish', { id: goneDishId }, 'admin-openid')
   assert.strictEqual(res.ok, true)
+  // 缺失菜品报「菜品不存在」；读取瞬时失败原样上抛且不删菜
+  res = await call('deleteDish', { id: 'no-such-dish' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('菜品不存在') > -1)
+  const failDishRead = name => {
+    if (name === 'dishes') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failDishRead
+  }
+  beforeDocGet = failDishRead
+  res = await call('deleteDish', { id: 'd01' }, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  res = await call('getDish', { id: 'd01' }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  res = await call('toggleDishStatus', { id: 'no-such-dish' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('菜品不存在') > -1)
   res = await call('cancelOrder', { id: goneOrder.data.id }, 'girl-openid')
   assert.strictEqual(res.ok, true)
 
@@ -3828,6 +3884,7 @@ async function run() {
   assert.ok(String(res.error).indexOf('订单不存在') > -1)
 
   // 改到另一天：期望时间保留；改到今天且所选时刻已过点：回退「尽快」
+  // 用 00:00 构造「一定已过点」的期望时间，避免中午前跑 smoke 时 12:30 还没过点导致结果随钟点变化
   await call(
     'deleteMenu',
     { date: chinaDate(1), meal: 'lunch' },
@@ -3843,7 +3900,7 @@ async function run() {
     {
       items: [{ dishId: 'd02', qty: 1, specs: [] }],
       meal: 'lunch',
-      expectedTime: '12:30',
+      expectedTime: '00:00',
       mode: '在家吃',
       scheduledDate: chinaDate(1)
     },
@@ -3860,7 +3917,7 @@ async function run() {
     'girl-openid'
   )
   assert.strictEqual(res.ok, true)
-  assert.strictEqual(res.data.expectedTime, '12:30')
+  assert.strictEqual(res.data.expectedTime, '00:00')
   res = await call(
     'updateOrderSlot',
     {

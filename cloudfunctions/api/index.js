@@ -278,6 +278,18 @@ async function getOrderDoc(id) {
   }
 }
 
+async function getDishDoc(id) {
+  try {
+    const res = await db.collection('dishes').doc(id).get()
+    return res.data
+  } catch (e) {
+    if (isMissingDocError(e)) {
+      throw new Error('菜品不存在')
+    }
+    throw e
+  }
+}
+
 async function getConfig() {
   try {
     const res = await db.collection('config').doc(CONFIG_ID).get()
@@ -2429,7 +2441,8 @@ async function checkContentSafety(openid, content) {
       openid,
       scene: 2,
       version: 2,
-      content: text.slice(0, 500)
+      // v2 接口单次最多检查 2500 个字符；截得太短会让靠后的字段（地址、规格）逃过审核
+      content: text.slice(0, 2500)
     })
     suggest = (res && res.result && res.result.suggest) || ''
   } catch (err) {
@@ -3162,7 +3175,6 @@ async function createOrder(payload, openid) {
     [note, itemNotes, address, specsText, mode, expectedTime]
       .filter(Boolean)
       .join('\n')
-      .slice(0, 500)
   )
 
   const ids = payload.items.map(item => item && item.dishId).filter(Boolean)
@@ -3891,8 +3903,7 @@ async function updateOrderStatus(payload, openid) {
     throw new Error('参数不完整')
   }
 
-  const res = await db.collection('orders').doc(id).get()
-  const order = res.data
+  const order = await getOrderDoc(id)
   const allowed = ALLOWED_TRANSITIONS[order.status] || []
   if (allowed.indexOf(status) === -1) {
     throw new Error('当前状态不能变更为 ' + status)
@@ -3981,8 +3992,7 @@ async function toggleDishStatus(payload, openid) {
   if (!payload.id) {
     throw new Error('缺少菜品 ID')
   }
-  const res = await db.collection('dishes').doc(payload.id).get()
-  const dish = res.data
+  const dish = await getDishDoc(payload.id)
   // 供应中 -> 售罄；售罄/已下架 -> 恢复供应
   const status = dish.status === 'on' ? 'soldout' : 'on'
   await db
@@ -4216,8 +4226,7 @@ async function saveDish(payload, openid) {
 
   if (payload.id) {
     const id = String(payload.id)
-    const res = await db.collection('dishes').doc(id).get()
-    const dish = res.data
+    const dish = await getDishDoc(id)
     // 编辑时库存按「基线 + 变化量」处理，避免把下单已扣的库存覆盖回去
     if (stockBase === null) {
       delete fields.stock
@@ -4322,13 +4331,7 @@ async function deleteDish(payload, openid) {
   if (!payload.id) {
     throw new Error('缺少菜品 ID')
   }
-  let dish = null
-  try {
-    const res = await db.collection('dishes').doc(payload.id).get()
-    dish = res.data
-  } catch (e) {
-    throw new Error('菜品不存在')
-  }
+  const dish = await getDishDoc(payload.id)
   await db.collection('dishes').doc(payload.id).remove()
   if (dish && dish.image && String(dish.image).indexOf('cloud://') === 0) {
     try {
