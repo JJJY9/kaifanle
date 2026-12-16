@@ -314,6 +314,18 @@ async function getWishDoc(id) {
   }
 }
 
+async function getCouponDoc(id) {
+  try {
+    const res = await db.collection('coupons').doc(id).get()
+    return res.data
+  } catch (e) {
+    if (isMissingDocError(e)) {
+      throw new Error('券不存在')
+    }
+    throw e
+  }
+}
+
 async function getConfig() {
   try {
     const res = await db.collection('config').doc(CONFIG_ID).get()
@@ -2034,14 +2046,35 @@ async function getCoupons(openid) {
       .get()
   ])
   const map = {}
-  pool.data.concat(mine.data).forEach(coupon => {
+  const mineIds = {}
+  pool.data.forEach(coupon => {
     map[coupon._id] = coupon
   })
-  return Object.keys(map)
+  mine.data.forEach(coupon => {
+    map[coupon._id] = coupon
+    mineIds[coupon._id] = true
+  })
+  const sorted = Object.keys(map)
     .map(id => map[id])
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 50)
-    .map(withId)
+    .sort(
+      (a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+    )
+  // 券池最多占 50 条里除自己的券以外的名额，避免较新的券池把自己的券（含已用历史）挤掉
+  const poolQuota = Math.max(0, 50 - mine.data.length)
+  let poolTaken = 0
+  const result = []
+  sorted.forEach(coupon => {
+    if (mineIds[coupon._id]) {
+      result.push(coupon)
+      return
+    }
+    if (poolTaken >= poolQuota) {
+      return
+    }
+    poolTaken += 1
+    result.push(coupon)
+  })
+  return result.slice(0, 50).map(withId)
 }
 
 // 首页提醒：我手里 3 天内到期、还没用的券
@@ -2069,8 +2102,7 @@ async function claimCoupon(payload, openid) {
   if (!payload || !payload.id) {
     throw new Error('缺少券 ID')
   }
-  const res = await db.collection('coupons').doc(payload.id).get()
-  const coupon = res.data
+  const coupon = await getCouponDoc(payload.id)
   if (coupon.status === 'used') {
     throw new Error('这张券已经用掉了')
   }
@@ -2119,11 +2151,14 @@ async function claimCoupon(payload, openid) {
       .where({ _id: payload.id, owner: '', status: 'unused' })
       .update({ data: { owner: openid, claimedAt } })
     if (!upd.stats.updated) {
-      const fresh = await db.collection('coupons').doc(payload.id).get()
-      if (fresh.data.owner !== openid) {
+      const fresh = await getCouponDoc(payload.id)
+      if (fresh.status === 'used') {
+        throw new Error('这张券已经用掉了')
+      }
+      if (fresh.owner !== openid) {
         throw new Error('这张券已经被领走了')
       }
-      return withId(fresh.data)
+      return withId(fresh)
     }
     coupon.owner = openid
     coupon.claimedAt = claimedAt
@@ -2132,11 +2167,11 @@ async function claimCoupon(payload, openid) {
 }
 
 async function useCoupon(payload, openid) {
+  await ensureCollection('coupons')
   if (!payload || !payload.id) {
     throw new Error('缺少券 ID')
   }
-  const res = await db.collection('coupons').doc(payload.id).get()
-  const coupon = res.data
+  const coupon = await getCouponDoc(payload.id)
   const admin = await isAdminOpenid(openid)
   if (coupon.owner !== openid && !admin) {
     throw new Error('这张券不是你的')
@@ -2159,13 +2194,13 @@ async function useCoupon(payload, openid) {
   return withId(Object.assign({}, coupon, { status: 'used', usedAt }))
 }
 
-// 把自己的未使用券退回券池，别人可以重新领取
 async function releaseCoupon(payload, openid) {
+  await ensureCollection('coupons')
   if (!payload || !payload.id) {
     throw new Error('缺少券 ID')
   }
-  const res = await db.collection('coupons').doc(payload.id).get()
-  const coupon = res.data
+  // 把自己的未使用券退回券池，别人可以重新领取
+  const coupon = await getCouponDoc(payload.id)
   if (coupon.owner !== openid) {
     throw new Error('这张券不是你的')
   }
@@ -2196,14 +2231,7 @@ async function deleteCoupon(payload, openid) {
   if (!payload || !payload.id) {
     throw new Error('缺少券 ID')
   }
-  try {
-    await db.collection('coupons').doc(payload.id).get()
-  } catch (e) {
-    if (isMissingDocError(e)) {
-      throw new Error('券不存在')
-    }
-    throw e
-  }
+  await getCouponDoc(payload.id)
   await db.collection('coupons').doc(payload.id).remove()
   return { id: payload.id }
 }

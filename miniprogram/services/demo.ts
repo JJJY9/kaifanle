@@ -2984,21 +2984,23 @@ export async function createCoupon(payload: {
 }): Promise<Coupon> {
   await delay(80)
   const title = String(payload.title || '').trim()
-  if (!title) {
-    throw new Error('券名不能为空')
+  if (!title || title.length > 20) {
+    throw new Error('券名需要 1-20 个字')
   }
   const now = Date.now()
   const days = Number(payload.expiresInDays || 0)
+  const expiresInDays =
+    isFinite(days) && days > 0 ? Math.min(365, Math.floor(days)) : 0
   const coupon: Coupon = {
     id: `c${now}`,
-    title: title.slice(0, 20),
+    title,
     note: String(payload.note || '').trim().slice(0, 40),
     status: 'unused',
     owner: '',
     createdAt: now,
     claimedAt: 0,
     usedAt: 0,
-    expiresAt: days > 0 ? now + Math.min(365, Math.floor(days)) * 24 * 60 * 60 * 1000 : 0
+    expiresAt: expiresInDays ? now + expiresInDays * 24 * 60 * 60 * 1000 : 0
   }
   const coupons = loadCoupons()
   coupons.unshift(coupon)
@@ -3037,14 +3039,27 @@ export async function claimCoupon(id: string): Promise<Coupon> {
   if (coupon.status === 'used') {
     throw new Error('这张券已经用掉了')
   }
-  if (coupon.expiresAt && coupon.expiresAt < Date.now()) {
-    throw new Error('这张券过期了')
-  }
   if (coupon.owner && coupon.owner !== 'demo-openid') {
     throw new Error('这张券已经被领走了')
   }
-  coupon.owner = 'demo-openid'
-  coupon.claimedAt = Date.now()
+  if (coupon.expiresAt && Number(coupon.expiresAt) < Date.now()) {
+    throw new Error('这张券过期了')
+  }
+  if (!coupon.owner) {
+    const now = Date.now()
+    // 与云函数同口径：手里的未使用、未过期券达到 5 张就不能再领
+    const held = loadCoupons().filter(
+      item =>
+        item.owner === 'demo-openid' &&
+        item.status === 'unused' &&
+        (!item.expiresAt || Number(item.expiresAt) >= now)
+    ).length
+    if (held >= 5) {
+      throw new Error('手里的券还没用完，先用掉再领')
+    }
+    coupon.owner = 'demo-openid'
+    coupon.claimedAt = now
+  }
   saveCoupons()
   return { ...coupon }
 }
@@ -3055,10 +3070,13 @@ export async function useCoupon(id: string): Promise<Coupon> {
   if (!coupon) {
     throw new Error('券不存在')
   }
+  if (coupon.owner !== 'demo-openid') {
+    throw new Error('这张券不是你的')
+  }
   if (coupon.status === 'used') {
     throw new Error('这张券已经用掉了')
   }
-  if (coupon.expiresAt && coupon.expiresAt < Date.now()) {
+  if (coupon.expiresAt && Number(coupon.expiresAt) < Date.now()) {
     throw new Error('这张券过期了')
   }
   coupon.status = 'used'
@@ -3079,7 +3097,7 @@ export async function releaseCoupon(id: string): Promise<Coupon> {
   if (coupon.status === 'used') {
     throw new Error('这张券已经用掉了')
   }
-  if (coupon.expiresAt && coupon.expiresAt < Date.now()) {
+  if (coupon.expiresAt && Number(coupon.expiresAt) < Date.now()) {
     throw new Error('这张券过期了')
   }
   coupon.owner = ''

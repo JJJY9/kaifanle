@@ -3919,6 +3919,82 @@ async function run() {
   res = await call('deleteCoupon', { id: deleteFaultId }, 'admin-openid')
   assert.strictEqual(res.ok, true)
 
+  // 领/用/退一张不存在的券统一报「券不存在」，不暴露数据库原始错误
+  for (const action of ['claimCoupon', 'useCoupon', 'releaseCoupon']) {
+    res = await call(action, { id: 'no-such-coupon' }, 'nobody-openid')
+    assert.strictEqual(res.ok, false)
+    assert.ok(
+      String(res.error).indexOf('券不存在') > -1,
+      `${action} 缺券应报券不存在，实际：${res.error}`
+    )
+  }
+  // 领/用/退遇瞬时读取失败原样上抛，不能被吞成「券不存在」
+  res = await call(
+    'createCoupon',
+    { title: '券读取容错测试', note: '' },
+    'admin-openid'
+  )
+  const couponFaultId = res.data.id
+  for (const action of ['claimCoupon', 'useCoupon', 'releaseCoupon']) {
+    beforeDocGet = () => {
+      throw new Error('network timeout')
+    }
+    res = await call(action, { id: couponFaultId }, 'nobody-openid')
+    assert.strictEqual(res.ok, false)
+    assert.strictEqual(res.error, 'network timeout')
+    assert.strictEqual(beforeDocGet, null)
+  }
+  // 不是自己的券不能直接「用掉」
+  res = await call('claimCoupon', { id: couponFaultId }, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  res = await call('useCoupon', { id: couponFaultId }, 'stranger-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('不是你的') > -1)
+  await call('deleteCoupon', { id: couponFaultId }, 'admin-openid')
+
+  // 自己的券（含已用历史）不会被较新的券池挤出列表：22 张自己的 + 30 张券池仍保留全部自己的券
+  const keptIds = []
+  for (let i = 0; i < 22; i++) {
+    res = await call(
+      'createCoupon',
+      { title: `我的历史券${i}`, note: '' },
+      'admin-openid'
+    )
+    const id = res.data.id
+    keptIds.push(id)
+    res = await call('claimCoupon', { id }, 'keeper-openid')
+    assert.strictEqual(res.ok, true)
+    res = await call('useCoupon', { id }, 'keeper-openid')
+    assert.strictEqual(res.ok, true)
+  }
+  await new Promise(resolve => setTimeout(resolve, 5))
+  const poolIds = []
+  for (let i = 0; i < 30; i++) {
+    res = await call(
+      'createCoupon',
+      { title: `券池测试券${i}`, note: '' },
+      'admin-openid'
+    )
+    poolIds.push(res.data.id)
+  }
+  res = await call('getCoupons', {}, 'keeper-openid')
+  assert.strictEqual(res.ok, true)
+  assert.strictEqual(res.data.length, 50)
+  const keeperListIds = res.data.map(coupon => coupon.id)
+  keptIds.forEach(id => {
+    assert.ok(
+      keeperListIds.indexOf(id) > -1,
+      '自己的券不应被券池挤掉'
+    )
+  })
+  assert.strictEqual(
+    keeperListIds.filter(id => poolIds.indexOf(id) > -1).length,
+    28
+  )
+  for (const id of keptIds.concat(poolIds)) {
+    await call('deleteCoupon', { id }, 'admin-openid')
+  }
+
   // 库存变动日志：下单扣减、取消回补、手动调整
   const stockDish = await call(
     'saveDish',

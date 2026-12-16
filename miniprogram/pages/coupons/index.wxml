@@ -11,13 +11,14 @@
       placeholder="券名，比如：洗碗券"
       value="{{newTitle}}"
       maxlength="20"
+      disabled="{{creating}}"
       bindinput="onTitle"
     />
     <view class="preset-row">
       <view
         wx:for="{{presetTitles}}"
         wx:key="*this"
-        class="preset-chip"
+        class="preset-chip {{creating ? 'disabled' : ''}}"
         data-title="{{item}}"
         bindtap="onPresetTitle"
       >{{item}}</view>
@@ -27,13 +28,14 @@
       placeholder="备注，比如：攒够 3 次换一次"
       value="{{newNote}}"
       maxlength="40"
+      disabled="{{creating}}"
       bindinput="onNote"
     />
     <view class="preset-row">
       <view
         wx:for="{{expiryOptions}}"
         wx:key="days"
-        class="preset-chip {{expiryDays === item.days ? 'active' : ''}}"
+        class="preset-chip {{expiryDays === item.days ? 'active' : ''}} {{creating ? 'disabled' : ''}}"
         data-days="{{item.days}}"
         bindtap="onExpiry"
       >{{item.label}}</view>

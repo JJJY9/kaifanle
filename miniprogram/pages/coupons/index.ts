@@ -89,18 +89,30 @@ Page({
   },
 
   onTitle(e: any) {
+    if (this.data.creating) {
+      return
+    }
     this.setData({ newTitle: e.detail.value })
   },
 
   onPresetTitle(e: any) {
+    if (this.data.creating) {
+      return
+    }
     this.setData({ newTitle: e.currentTarget.dataset.title })
   },
 
   onExpiry(e: any) {
+    if (this.data.creating) {
+      return
+    }
     this.setData({ expiryDays: Number(e.currentTarget.dataset.days) || 0 })
   },
 
   onNote(e: any) {
+    if (this.data.creating) {
+      return
+    }
     this.setData({ newNote: e.detail.value })
   },
 
@@ -120,6 +132,10 @@ Page({
     const title = this.data.newTitle.trim()
     if (!title) {
       wx.showToast({ title: '给券起个名字', icon: 'none' })
+      return
+    }
+    if (title.length > 20) {
+      wx.showToast({ title: '券名最多 20 个字', icon: 'none' })
       return
     }
     this.setData({ creating: true })
