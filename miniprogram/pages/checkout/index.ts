@@ -18,6 +18,7 @@ import {
 } from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
 import { MAX_LINE_QTY, MAX_ORDER_LINES, resolveExpectedTime } from '../../utils/order-rules'
+import { appendNotePreset, validateSlotLines } from '../../utils/checkout-rules'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 
 const TIME_OPTIONS: Record<MealId, string[]> = {
@@ -162,6 +163,7 @@ Page({
   _closedSeq: 0,
   _slotSeq: 0,
   _slotInvalid: {} as Record<string, string>,
+  _slotCtx: null as { dishMap: Record<string, any>; menu: any } | null,
   _dislikeMap: {} as Record<string, string>,
   _dishMap: {} as Record<string, any>,
   _requestId: '',
@@ -226,12 +228,29 @@ Page({
     const maxDate = dateInputString(max)
     const stale = this.data.scheduledDate < today
     if (!stale && this.data.scheduledDate <= maxDate) {
-      this.setData({ todayDate: today, maxDate })
+      // 原来的「明天」变成今天：日期展示、期望时间与截单/排队提示都要按今天重算
+      const becameToday = this.data.scheduledDate === today
+      const next: any = { todayDate: today, maxDate }
+      if (becameToday) {
+        next.dateDisplay = dateLabel(this.data.scheduledDate, today)
+        next.timeIndex = preferredTimeIndex(
+          this.data.meal,
+          this.data.scheduledDate,
+          today
+        )
+      }
+      this.setData(next, () => {
+        if (becameToday) {
+          this.checkClosed(this.data.meal)
+          this.loadKitchenHint()
+        }
+      })
       return
     }
     const scheduledDate = stale ? today : maxDate
     this.newRequestId()
     this._slotInvalid = {}
+    this._slotCtx = null
     const lines = buildLines(this.data.meal, scheduledDate)
     this.setData(
       {
@@ -325,11 +344,31 @@ Page({
     })
   },
 
+  // 数量/条目变化后用最近一次校验拿到的菜品与菜单重算失效标记，避免「减到库存内仍被拦」
+  refreshLines() {
+    const lines = buildLines(this.data.meal, this.data.scheduledDate)
+    if (this._slotCtx) {
+      this._slotInvalid = validateSlotLines(
+        lines,
+        this._slotCtx.dishMap,
+        this._slotCtx.menu,
+        this.data.meal
+      )
+    }
+    const decorated = this.applySlot(this.data.meal, this.data.scheduledDate)
+    this.setData({
+      lines: decorated,
+      total: totalOf(decorated),
+      slotInvalidCount: decorated.filter(line => line.invalid).length
+    })
+  },
+
   async checkSlot(meal: MealId, date: string) {
     const seq = ++this._slotSeq
     let lines = buildLines(meal, date)
     if (!lines.length) {
       this._slotInvalid = {}
+      this._slotCtx = null
       this.setData({
         lines: [],
         total: 0,
@@ -366,39 +405,12 @@ Page({
         const addonSum = (dish.addons || [])
           .filter((addon: any) => line.specs.indexOf(addon.name) > -1)
           .reduce((sum: number, addon: any) => sum + Number(addon.price || 0), 0)
-        cart.updatePrice(line.key, dish.price + addonSum)
+        cart.updatePrice(line.key, (Number(dish.price) || 0) + addonSum)
       })
       lines = buildLines(meal, date)
       const paused = Boolean(menu.exists && menu.open === false)
-      const invalid: Record<string, string> = {}
-      lines.forEach(line => {
-        const dish = dishMap[line.dishId]
-        let reason = ''
-        if (paused) {
-          reason = '这一餐暂停接单'
-        } else if (!dish || dish.status === 'off') {
-          reason = '这道菜已经下架'
-        } else if (dish.status === 'soldout' || dish.stock === 0) {
-          reason = '这一餐卖完了'
-        } else if (
-          typeof dish.stock === 'number' &&
-          dish.stock >= 0 &&
-          line.qty > dish.stock
-        ) {
-          reason = `只剩 ${dish.stock} 份`
-        } else if (
-          !Array.isArray(dish.meals) ||
-          dish.meals.indexOf(meal) === -1
-        ) {
-          reason = '这一餐不供应'
-        } else if (menu.exists && menu.dishIds.indexOf(line.dishId) === -1) {
-          reason = '不在这一餐的菜单里'
-        }
-        if (reason) {
-          invalid[line.key] = reason
-        }
-      })
-      this._slotInvalid = invalid
+      this._slotCtx = { dishMap, menu }
+      this._slotInvalid = validateSlotLines(lines, dishMap, menu, meal)
       const decorated = this.applySlot(meal, date)
       this.setData({
         lines: decorated,
@@ -418,6 +430,7 @@ Page({
       }
       // 校验失败不拦下单，服务端会做最终校验
       this._slotInvalid = {}
+      this._slotCtx = null
       const decorated = this.applySlot(meal, date)
       this.setData({
         lines: decorated,
@@ -506,6 +519,7 @@ Page({
       return
     }
     this._slotInvalid = {}
+    this._slotCtx = null
     const lines = buildLines(meal, this.data.scheduledDate)
     this.newRequestId()
     this.setData(
@@ -531,11 +545,23 @@ Page({
   },
 
   onTimeSelect(e: any) {
-    this.setData({ timeIndex: Number(e.currentTarget.dataset.index) })
+    const index = Number(e.currentTarget.dataset.index)
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= (this.data.timeOptions || []).length
+    ) {
+      return
+    }
+    this.setData({ timeIndex: index })
   },
 
   onModeSelect(e: any) {
-    this.setData({ modeIndex: Number(e.currentTarget.dataset.index) })
+    const index = Number(e.currentTarget.dataset.index)
+    if (!Number.isInteger(index) || index < 0 || index >= MODES.length) {
+      return
+    }
+    this.setData({ modeIndex: index })
   },
 
   onDateChange(e: any) {
@@ -553,6 +579,7 @@ Page({
     }
     this.newRequestId()
     this._slotInvalid = {}
+    this._slotCtx = null
     const lines = buildLines(this.data.meal, date)
     this.setData(
       {
@@ -582,12 +609,15 @@ Page({
 
   onNotePreset(e: any) {
     const phrase = String(e.currentTarget.dataset.phrase || '')
-    const note = this.data.note.trim()
-    if (!phrase || note.indexOf(phrase) > -1) {
+    const base = String(this.data.note || '').trim()
+    const result = appendNotePreset(this.data.note, phrase, 100)
+    if (result.full) {
+      wx.showToast({ title: '备注满了，删几个字再加', icon: 'none' })
       return
     }
-    const next = (note ? note + '，' + phrase : phrase).slice(0, 100)
-    this.setData({ note: next })
+    if (result.note !== base) {
+      this.setData({ note: result.note })
+    }
   },
 
   async onAddNotePreset() {
@@ -662,12 +692,7 @@ Page({
       wx.navigateBack({ delta: 1 })
       return
     }
-    const lines = this.applySlot(this.data.meal, this.data.scheduledDate)
-    this.setData({
-      lines,
-      total: totalOf(lines),
-      slotInvalidCount: lines.filter(line => line.invalid).length
-    })
+    this.refreshLines()
   },
 
   onChangeQty(e: any) {
@@ -690,12 +715,7 @@ Page({
       wx.navigateBack({ delta: 1 })
       return
     }
-    const lines = this.applySlot(this.data.meal, this.data.scheduledDate)
-    this.setData({
-      lines,
-      total: totalOf(lines),
-      slotInvalidCount: lines.filter(line => line.invalid).length
-    })
+    this.refreshLines()
   },
 
   async onClearCart() {
