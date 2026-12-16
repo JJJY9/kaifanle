@@ -508,6 +508,75 @@ async function run() {
     'admin-openid'
   )
   assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('分类不存在') > -1)
+
+  // 分类相关动作：缺失文档报「分类不存在」，读取瞬时失败原样上抛（不误报不存在）
+  res = await call('deleteCategory', { id: 'no-such-cat' }, 'admin-openid')
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('分类不存在') > -1)
+  res = await call(
+    'saveCategory',
+    { id: 'no-such-cat', name: '幽灵分类', color: '#FF5C8A' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('分类不存在') > -1)
+  res = await call(
+    'saveCategory',
+    { name: '临时分类', color: '#FF5C8A' },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, true)
+  const tmpCategoryId = res.data.id
+  const failCategoryRead = name => {
+    if (name === 'categories') {
+      beforeDocGet = null
+      throw new Error('模拟读取失败')
+    }
+    beforeDocGet = failCategoryRead
+  }
+  beforeDocGet = failCategoryRead
+  res = await call('deleteCategory', { id: tmpCategoryId }, 'admin-openid')
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  beforeDocGet = failCategoryRead
+  res = await call(
+    'saveCategory',
+    { id: tmpCategoryId, name: '临时分类改', color: '#FF5C8A' },
+    'admin-openid'
+  )
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  beforeDocGet = failCategoryRead
+  res = await call(
+    'batchUpdateDishCategory',
+    { ids: ['d01'], categoryId: tmpCategoryId },
+    'admin-openid'
+  )
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  beforeDocGet = failCategoryRead
+  res = await call(
+    'saveDish',
+    { name: '分类读取失败菜', price: 5, categoryId: tmpCategoryId, meals: ['lunch'] },
+    'admin-openid'
+  )
+  beforeDocGet = null
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('模拟读取失败') > -1)
+  // 读取失败没有误删分类，恢复后可正常删掉
+  res = await call('deleteCategory', { id: tmpCategoryId }, 'admin-openid')
+  assert.strictEqual(res.ok, true)
+  res = await call(
+    'saveDish',
+    { name: '无分类菜', price: 5, categoryId: 'no-such', meals: ['lunch'] },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('分类不存在') > -1)
 
   res = await call('getDishes', {}, 'girl-openid')
   assert.strictEqual(res.ok, true)
@@ -566,6 +635,26 @@ async function run() {
   // 同名菜品不能重复创建
   res = await call('saveDish', dishPayload, 'admin-openid')
   assert.strictEqual(res.ok, false)
+
+  // 编辑改成别的菜同名也要拦（与新建/分类编辑口径一致）
+  res = await call('getDishes', {}, 'admin-openid')
+  const seedDish = res.data.find(item => item.name !== '测试菜')
+  res = await call(
+    'saveDish',
+    {
+      id: createdDishId,
+      name: seedDish.name,
+      desc: '改',
+      price: 12,
+      categoryId: 'staple',
+      meals: ['lunch'],
+      status: 'on',
+      isRecommended: false
+    },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('已经有同名菜品了') > -1)
 
   res = await call(
     'saveDish',

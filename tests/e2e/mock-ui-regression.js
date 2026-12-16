@@ -896,13 +896,16 @@ function chinaDate(offset) {
   await invoke(
     mp,
     `const list = page._available || []
-     const base = list.find(item => item.recipe && item.recipe.length) || list[0]
+     const index = list.findIndex(item => item.recipe && item.recipe.length)
+     const base = index > -1 ? list[index] : list[0]
      if (!base) return false
      const parts = []
      for (let i = 0; i < 120; i += 1) {
        parts.push('步骤 ' + (i + 1) + '：把锅烧热，倒油，慢慢炒香。')
      }
      const dish = Object.assign({}, base, { recipe: parts.join('\\n') })
+     // openSku 会按 id 回查 _available 里的完整菜品，所以超长做法要写回数据源
+     page._available[index > -1 ? index : 0] = dish
      page.openSku(dish)
      const sheet = page.selectComponent('#skuSheet')
      if (sheet && !sheet.data.recipeOpen) sheet.onToggleRecipe()
@@ -6881,14 +6884,23 @@ function chinaDate(offset) {
       categoryHasIncompleteCost,
     `${(data.categoryStats || []).length} 个分类 / ¥${categoryRevenue}`
   )
-  const rangeExportCount = await invoke(
+  const rangeExport = await invoke(
     mp,
-    'return page.ordersInRange([{ createdAt: Date.now() }, { createdAt: Date.now() - 40 * 24 * 60 * 60 * 1000 }]).length'
+    `return page.loadRangeOrders().then(list => {
+       const report = page.data.report || {}
+       const bad = (list || []).filter(order => {
+         const d = new Date((Number(order.createdAt) || 0) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+         return d < report.startDate || d > report.endDate
+       }).length
+       return { count: (list || []).length, bad, start: report.startDate, end: report.endDate }
+     })`
   )
   check(
     'mock 月报订单区间筛选',
-    Number(rangeExportCount) === 1,
-    `${rangeExportCount} 单在区间内`
+    Boolean(rangeExport) && rangeExport.count >= 1 && rangeExport.bad === 0,
+    rangeExport
+      ? `${rangeExport.count} 单在区间 ${rangeExport.start}~${rangeExport.end} 内`
+      : '未取到区间订单'
   )
   await invoke(mp, 'page.onExportCategories()')
   await sleep(500)

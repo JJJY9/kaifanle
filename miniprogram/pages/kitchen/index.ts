@@ -1766,22 +1766,31 @@ Page({
         targets.map(dish => dish.id),
         category.id
       )
-      const moved: Record<string, boolean> = {}
-      targets.forEach(dish => {
-        moved[dish.id] = true
-      })
-      const dishes = this.data.dishes.map(dish =>
-        moved[dish.id] ? { ...dish, categoryId: category.id } : dish
-      )
-      this.setData({ dishes, batchBusy: false }, () =>
-        this.applyDishFilter()
-      )
+      const allMoved = Number(result.updated || 0) >= targets.length
+      if (allMoved) {
+        const moved: Record<string, boolean> = {}
+        targets.forEach(dish => {
+          moved[dish.id] = true
+        })
+        const dishes = this.data.dishes.map(dish =>
+          moved[dish.id] ? { ...dish, categoryId: category.id } : dish
+        )
+        this.setData({ dishes, batchBusy: false }, () =>
+          this.applyDishFilter()
+        )
+      } else {
+        this.setData({ batchBusy: false })
+      }
       wx.showToast({
         title: result.updated
           ? `已移动 ${result.updated} 道`
           : '没有需要移动的菜',
         icon: 'none'
       })
+      if (!allMoved) {
+        // 服务端只移动了一部分（如期间有菜品被删），重新拉取以免本地分类错位
+        await this.load()
+      }
     } catch (e: any) {
       this.setData({ batchBusy: false })
       wx.showToast({

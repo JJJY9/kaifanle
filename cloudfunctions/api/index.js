@@ -290,6 +290,18 @@ async function getDishDoc(id) {
   }
 }
 
+async function getCategoryDoc(id) {
+  try {
+    const res = await db.collection('categories').doc(id).get()
+    return res.data
+  } catch (e) {
+    if (isMissingDocError(e)) {
+      throw new Error('分类不存在')
+    }
+    throw e
+  }
+}
+
 async function getConfig() {
   try {
     const res = await db.collection('config').doc(CONFIG_ID).get()
@@ -2567,7 +2579,7 @@ async function saveCategory(payload, openid) {
     : '#FFD23F'
   const id = payload.id ? String(payload.id) : ''
   if (id) {
-    const res = await db.collection('categories').doc(id).get()
+    const existing = await getCategoryDoc(id)
     const dup = await db
       .collection('categories')
       .where({ name })
@@ -2580,7 +2592,7 @@ async function saveCategory(payload, openid) {
       .collection('categories')
       .doc(id)
       .update({ data: { name, color } })
-    return withId(Object.assign({}, res.data, { name, color }))
+    return withId(Object.assign({}, existing, { name, color }))
   }
   const dup = await db.collection('categories').where({ name }).count()
   if (dup.total > 0) {
@@ -2653,11 +2665,7 @@ async function deleteCategory(payload, openid) {
   if (dishCount.total > 0) {
     throw new Error('这个分类下还有菜品，先移走再删')
   }
-  try {
-    await db.collection('categories').doc(id).get()
-  } catch (e) {
-    throw new Error('分类不存在')
-  }
+  await getCategoryDoc(id)
   await db.collection('categories').doc(id).remove()
   return { id }
 }
@@ -4029,11 +4037,7 @@ async function batchUpdateDishCategory(payload, openid) {
   if (!categoryId) {
     throw new Error('缺少分类')
   }
-  try {
-    await db.collection('categories').doc(categoryId).get()
-  } catch (e) {
-    throw new Error('分类不存在')
-  }
+  await getCategoryDoc(categoryId)
   const ids = Array.from(
     new Set(
       (Array.isArray(payload && payload.ids) ? payload.ids : [])
@@ -4154,11 +4158,7 @@ async function saveDish(payload, openid) {
   if (!categoryId) {
     throw new Error('请选择分类')
   }
-  try {
-    await db.collection('categories').doc(categoryId).get()
-  } catch (e) {
-    throw new Error('分类不存在')
-  }
+  await getCategoryDoc(categoryId)
 
   const meals = (Array.isArray(payload.meals) ? payload.meals : []).filter(
     meal => MEAL_KEYS.indexOf(meal) > -1
@@ -4248,6 +4248,14 @@ async function saveDish(payload, openid) {
   if (payload.id) {
     const id = String(payload.id)
     const dish = await getDishDoc(id)
+    const dupEdit = await db
+      .collection('dishes')
+      .where({ name })
+      .limit(5)
+      .get()
+    if ((dupEdit.data || []).some(item => item._id !== id)) {
+      throw new Error('已经有同名菜品了')
+    }
     // 编辑时库存按「基线 + 变化量」处理，避免把下单已扣的库存覆盖回去
     if (stockBase === null) {
       delete fields.stock
@@ -4375,7 +4383,7 @@ async function moveDish(payload, openid) {
   const res = await db
     .collection('dishes')
     .orderBy('sort', 'asc')
-    .limit(200)
+    .limit(1000)
     .get()
   const list = res.data
   const index = list.findIndex(dish => dish._id === id)

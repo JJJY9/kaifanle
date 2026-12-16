@@ -1017,6 +1017,33 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
   if (!name) {
     throw new Error('菜品名称不能为空')
   }
+  if (name.length > 20) {
+    throw new Error('菜品名称需要 1-20 个字')
+  }
+  const priceValue = Number(payload.price)
+  if (!isFinite(priceValue) || priceValue < 0 || priceValue > 999) {
+    throw new Error('价格需要是 0-999 之间的数字')
+  }
+  const categoryId = String(payload.categoryId || '')
+  if (!categoryId) {
+    throw new Error('请选择分类')
+  }
+  if (!CATEGORIES.some(category => category.id === categoryId)) {
+    throw new Error('分类不存在')
+  }
+  const meals = (Array.isArray(payload.meals) ? payload.meals : []).filter(
+    (meal, index, arr) =>
+      ['breakfast', 'lunch', 'dinner'].indexOf(meal) > -1 &&
+      arr.indexOf(meal) === index
+  )
+  if (!meals.length) {
+    throw new Error('至少选择一个餐次')
+  }
+  if (
+    dishes.some(dish => dish.id !== payload.id && dish.name === name)
+  ) {
+    throw new Error('已经有同名菜品了')
+  }
   const hasCost =
     payload.cost !== undefined &&
     payload.cost !== null &&
@@ -1030,9 +1057,9 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
     name,
     char: name.slice(0, 1),
     desc: String(payload.desc || '').trim(),
-    price: Number(payload.price) || 0,
+    price: priceValue,
     cost: hasCost ? Math.round(costValue * 100) / 100 : 0,
-    categoryId: payload.categoryId,
+    categoryId,
     tags: payload.tags || [],
     spicyLevels: payload.spicyLevels || [],
     ingredients: (payload.ingredients || [])
@@ -1046,7 +1073,7 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
     addons: (payload.addons || []).map(addon => ({ ...addon })),
     status: payload.status || 'on',
     color: payload.color || '#FFD23F',
-    meals: payload.meals || ['lunch', 'dinner'],
+    meals,
     stock:
       typeof payload.stock === 'number' && payload.stock >= -1
         ? Math.floor(payload.stock)
