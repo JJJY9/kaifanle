@@ -86,7 +86,7 @@
 
       <block wx:if="{{recipeLines.length}}">
         <view class="recipe-head" bindtap="onToggleRecipe">
-          <text class="field-label recipe-label">怎么做</text>
+          <text class="field-label">怎么做</text>
           <text class="recipe-toggle">{{recipeOpen ? '收起' : '展开'}}</text>
         </view>
         <view wx:if="{{recipeOpen}}" class="recipe">

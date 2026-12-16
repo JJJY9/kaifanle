@@ -407,6 +407,35 @@ for (const problem of componentRefs.checkPageParams(queries, pageReaders)) {
   errors.push(problem)
 }
 
+// 8.9 WXML 静态类名（class / hover-class / placeholder-class）必须能在对应 WXSS
+//     找到样式定义：页面可命中 app.wxss 全局类，自定义组件默认样式隔离只看自身 WXSS。
+//     mock-ui-regression.js 用作选择器钩子的无样式类名在 TEST_HOOK_CLASSES 里豁免。
+const wxmlClasses = require('./wxml-classes')
+const TEST_HOOK_CLASSES = ['home-dish-card', 'wishes-empty', 'recipe-empty']
+const appWxssPath = path.join(ROOT, 'app.wxss')
+const appClasses = fs.existsSync(appWxssPath)
+  ? wxmlClasses.extractWxssClasses(fs.readFileSync(appWxssPath, 'utf8'))
+  : new Set()
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const wxssFile = file.replace(/\.wxml$/, '.wxss')
+  const ownClasses = fs.existsSync(wxssFile)
+    ? wxmlClasses.extractWxssClasses(fs.readFileSync(wxssFile, 'utf8'))
+    : new Set()
+  const isComponent = rel.startsWith('components/')
+  const allowed = isComponent
+    ? ownClasses
+    : new Set([...appClasses, ...ownClasses])
+  const problems = wxmlClasses.checkWxmlClasses(
+    fs.readFileSync(file, 'utf8'),
+    allowed,
+    TEST_HOOK_CLASSES
+  )
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

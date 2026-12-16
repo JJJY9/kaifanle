@@ -45,7 +45,7 @@
         <view class="stat-num">¥{{stats.revenue}}</view>
         <view class="stat-label">今日营收</view>
       </view>
-      <view class="stat wide">
+      <view class="stat">
         <view class="stat-top">{{stats.topDish || '还没开张'}}</view>
         <view class="stat-label">今日最常点</view>
       </view>
@@ -151,7 +151,7 @@
 
     <view class="prep card">
       <view class="prep-head" bindtap="onTogglePrep">
-        <view class="prep-text">
+        <view>
           <view class="prep-title">今日备菜</view>
           <view class="prep-sub">所有未完成订单汇总</view>
         </view>
@@ -208,7 +208,7 @@
 
     <view wx:if="{{preorders.length}}" class="preorder card" id="preorder-section">
       <view class="preorder-head" bindtap="onTogglePreorders">
-        <view class="prep-text">
+        <view>
           <view class="prep-title">未来预订</view>
           <view class="prep-sub">提前下的单，到日子再做</view>
         </view>

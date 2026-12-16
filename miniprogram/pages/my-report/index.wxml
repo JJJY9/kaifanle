@@ -11,7 +11,7 @@
     <text class="sub">{{monthText}} · 她吃过的都算数</text>
   </view>
 
-  <view wx:if="{{loading}}" class="loading">
+  <view wx:if="{{loading}}">
     <view class="skeleton sk-card"></view>
     <view class="skeleton sk-card"></view>
   </view>

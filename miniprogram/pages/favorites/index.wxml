@@ -8,7 +8,7 @@
     <text class="sub">想再吃一次的，都收在这里</text>
   </view>
 
-  <view wx:if="{{loading}}" class="loading">
+  <view wx:if="{{loading}}">
     <view class="skeleton sk-card"></view>
     <view class="skeleton sk-card"></view>
   </view>

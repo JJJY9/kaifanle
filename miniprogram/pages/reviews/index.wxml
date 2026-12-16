@@ -7,7 +7,7 @@
     <text class="sub">吃过的、说过的，和掌勺人的回应</text>
   </view>
 
-  <view wx:if="{{loading}}" class="loading">
+  <view wx:if="{{loading}}">
     <view class="skeleton sk-card"></view>
     <view class="skeleton sk-card"></view>
   </view>

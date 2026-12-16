@@ -52,7 +52,7 @@
     <view wx:if="{{keyword}}" class="search-clear" bindtap="onClearSearch">×</view>
   </view>
 
-  <view wx:if="{{loading}}" class="loading">
+  <view wx:if="{{loading}}">
     <view class="skeleton sk-row"></view>
     <view class="skeleton sk-row"></view>
   </view>

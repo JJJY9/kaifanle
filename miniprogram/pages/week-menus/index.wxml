@@ -10,7 +10,7 @@
     <text class="sub"><text wx:if="{{rangeText}}">{{rangeText}} · </text>提前看看这周吃什么</text>
   </view>
 
-  <view wx:if="{{loading}}" class="loading">
+  <view wx:if="{{loading}}">
     <view class="skeleton sk-card"></view>
     <view class="skeleton sk-card"></view>
     <view class="skeleton sk-card"></view>

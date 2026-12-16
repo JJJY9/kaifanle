@@ -139,7 +139,7 @@
       <view class="fav-all" bindtap="onFavoriteAll">♡ 收藏本单</view>
     </view>
     <view wx:for="{{order.items}}" wx:key="key" class="item">
-      <view class="item-left">
+      <view>
         <view class="item-name-row">
           <text class="item-name">{{item.name}} <text class="item-qty">×{{item.qty}}</text></text>
           <view
@@ -247,7 +247,7 @@
       <text>期望时间</text>
       <text>{{order.expectedTime}}</text>
     </view>
-    <view wx:if="{{order.address}}" class="receipt-row receipt-row-link" bindtap="onCopyAddress">
+    <view wx:if="{{order.address}}" class="receipt-row" bindtap="onCopyAddress">
       <text>送到</text>
       <text>{{order.address}} <text class="copy-hint">复制</text></text>
     </view>
