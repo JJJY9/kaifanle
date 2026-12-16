@@ -262,22 +262,18 @@ if (fs.existsSync(skuWxssPath)) {
   }
 }
 
-// 8. 客户端 action 与服务端路由一致
+// 8. 客户端 action 与服务端路由一致（增强：见 cloud-refs.js）——
+//    客户端 callApi 的 action 必须是字符串字面量且在 route() 中有 case；
+//    每个 case 必须调用 index.js 顶层定义过的处理函数；不允许重复 case 与死路由。
 const apiPath = path.join(__dirname, '..', 'miniprogram', 'services', 'api.ts')
 const serverPath = path.join(__dirname, '..', 'cloudfunctions', 'api', 'index.js')
 if (fs.existsSync(apiPath) && fs.existsSync(serverPath)) {
-  const apiSource = fs.readFileSync(apiPath, 'utf8')
-  const serverSource = fs.readFileSync(serverPath, 'utf8')
-  const actionRe = /callApi(?:<[^>]*>)?\(\s*['"]([A-Za-z0-9_]+)['"]/g
-  const actions = new Set()
-  let actionMatch
-  while ((actionMatch = actionRe.exec(apiSource))) {
-    actions.add(actionMatch[1])
-  }
-  for (const action of actions) {
-    if (!serverSource.includes(`case '${action}'`)) {
-      errors.push(`客户端调用了未定义的服务端动作: ${action}`)
-    }
+  const cloudRefs = require('./cloud-refs')
+  for (const problem of cloudRefs.checkCloudRoutes({
+    apiSource: fs.readFileSync(apiPath, 'utf8'),
+    serverSource: fs.readFileSync(serverPath, 'utf8')
+  })) {
+    errors.push(problem)
   }
 }
 
