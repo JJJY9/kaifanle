@@ -5,7 +5,10 @@ import {
   moveCategory,
   saveCategory
 } from '../../services/api'
-import { normalizeCategoryName } from '../../utils/admin-config'
+import {
+  normalizeCategoryName,
+  sanitizeCategoryList
+} from '../../utils/admin-config'
 
 const COLORS = [
   '#FFD23F',
@@ -16,6 +19,12 @@ const COLORS = [
   '#B8B8B8'
 ]
 
+const EMPTY_FORM = {
+  editingId: '',
+  name: '',
+  color: COLORS[0]
+}
+
 Page({
   data: {
     categories: [] as Category[],
@@ -25,9 +34,9 @@ Page({
     editingId: '',
     loading: true,
     loadFailed: false,
+    busy: false,
     saving: false,
-    deletingId: '',
-    movingId: ''
+    deletingId: ''
   },
 
   _loadSeq: 0,
@@ -37,6 +46,9 @@ Page({
   },
 
   onRetryLoad() {
+    if (this.data.loading) {
+      return
+    }
     this.setData({ loading: true, loadFailed: false })
     this.load()
   },
@@ -44,11 +56,19 @@ Page({
   async load() {
     const seq = ++this._loadSeq
     try {
-      const categories = await getCategories()
+      const raw = await getCategories()
       if (seq !== this._loadSeq) {
         return
       }
-      this.setData({ categories, loading: false, loadFailed: false })
+      const categories = sanitizeCategoryList(raw)
+      const patch: any = { categories, loading: false, loadFailed: false }
+      // 正在编辑的分类已被（其他设备/管理员）删掉时复位表单，
+      // 避免对着不存在的分类反复保存报「分类不存在」
+      const editingId = this.data.editingId
+      if (editingId && !categories.some(item => item.id === editingId)) {
+        Object.assign(patch, EMPTY_FORM)
+      }
+      this.setData(patch)
     } catch (e: any) {
       if (seq !== this._loadSeq) {
         return
@@ -64,40 +84,59 @@ Page({
   },
 
   onName(e: any) {
+    if (this.data.busy) {
+      return
+    }
     this.setData({ name: e.detail.value })
   },
 
   onSelectColor(e: any) {
-    this.setData({ color: e.currentTarget.dataset.color })
+    if (this.data.busy) {
+      return
+    }
+    const color = e.currentTarget.dataset.color
+    if (COLORS.indexOf(color) === -1) {
+      return
+    }
+    this.setData({ color })
   },
 
   onEdit(e: any) {
+    if (this.data.busy) {
+      return
+    }
     const id = e.currentTarget.dataset.id
     const category = this.data.categories.find(item => item.id === id)
     if (!category) {
       return
     }
     this.setData({
-      editingId: id,
+      editingId: category.id,
       name: category.name,
       color: category.color
     })
   },
 
   onCancelEdit() {
-    this.setData({ editingId: '', name: '', color: COLORS[0] })
+    if (this.data.busy) {
+      return
+    }
+    this.setData(EMPTY_FORM)
   },
 
   async onMove(e: any) {
-    if (this.data.movingId) {
+    if (this.data.busy) {
       return
     }
     const id = e.currentTarget.dataset.id
+    if (!id) {
+      return
+    }
     const direction = e.currentTarget.dataset.direction === 'up' ? 'up' : 'down'
-    this.setData({ movingId: id })
+    this.setData({ busy: true })
     try {
       const result = await moveCategory(id, direction)
-      if (result.moved) {
+      if (result && result.moved) {
         await this.load()
       }
     } catch (err: any) {
@@ -106,12 +145,12 @@ Page({
         icon: 'none'
       })
     } finally {
-      this.setData({ movingId: '' })
+      this.setData({ busy: false })
     }
   },
 
   async onSave() {
-    if (this.data.saving) {
+    if (this.data.busy) {
       return
     }
     const parsed = normalizeCategoryName(this.data.name)
@@ -123,7 +162,7 @@ Page({
       return
     }
     const name = parsed.name
-    this.setData({ saving: true })
+    this.setData({ busy: true, saving: true })
     try {
       await saveCategory({
         id: this.data.editingId || undefined,
@@ -131,7 +170,7 @@ Page({
         color: this.data.color
       })
       wx.showToast({ title: '已保存', icon: 'none' })
-      this.setData({ editingId: '', name: '', color: COLORS[0] })
+      this.setData(EMPTY_FORM)
       this.load()
     } catch (e: any) {
       wx.showToast({
@@ -139,23 +178,35 @@ Page({
         icon: 'none'
       })
     } finally {
-      this.setData({ saving: false })
+      this.setData({ busy: false, saving: false })
     }
   },
 
   async onDelete(e: any) {
-    if (this.data.deletingId) {
+    if (this.data.busy) {
       return
     }
     const id = e.currentTarget.dataset.id
+    if (!id) {
+      return
+    }
     const category = this.data.categories.find(item => item.id === id)
-    const res: any = await wx.showModal({
-      title: `删除「${category ? category.name : '分类'}」？`,
-      content: '分类下还有菜品时不能删除。',
-      confirmText: '删除',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    // 确认框弹出前就占住忙锁：连点不会弹出第二个确认框、期间其它操作互斥
+    this.setData({ busy: true })
+    let confirmed = false
+    try {
+      const res: any = await wx.showModal({
+        title: `删除「${category ? category.name : '分类'}」？`,
+        content: '分类下还有菜品时不能删除。',
+        confirmText: '删除',
+        cancelText: '算了'
+      })
+      confirmed = !!(res && res.confirm)
+    } catch (err) {
+      confirmed = false
+    }
+    if (!confirmed) {
+      this.setData({ busy: false })
       return
     }
     this.setData({ deletingId: id })
@@ -163,16 +214,16 @@ Page({
       await deleteCategory(id)
       wx.showToast({ title: '已删除', icon: 'none' })
       if (this.data.editingId === id) {
-        this.setData({ editingId: '', name: '', color: COLORS[0] })
+        this.setData(EMPTY_FORM)
       }
       this.load()
-    } catch (e: any) {
+    } catch (err: any) {
       wx.showToast({
-        title: String((e && e.message) || '删除失败').slice(0, 40),
+        title: String((err && err.message) || '删除失败').slice(0, 40),
         icon: 'none'
       })
     } finally {
-      this.setData({ deletingId: '' })
+      this.setData({ busy: false, deletingId: '' })
     }
   }
 })

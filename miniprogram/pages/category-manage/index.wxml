@@ -11,21 +11,22 @@
       placeholder="分类名，比如：夜宵"
       value="{{name}}"
       maxlength="8"
+      disabled="{{busy}}"
       bindinput="onName"
     />
     <view class="colors">
       <view
         wx:for="{{colors}}"
         wx:key="*this"
-        class="color-dot {{color === item ? 'active' : ''}}"
+        class="color-dot {{color === item ? 'active' : ''}} {{busy ? 'disabled' : ''}}"
         style="background: {{item}};"
         data-color="{{item}}"
         bindtap="onSelectColor"
       ></view>
     </view>
     <view class="form-actions">
-      <view wx:if="{{editingId}}" class="btn ghost" bindtap="onCancelEdit">取消</view>
-      <view class="btn {{saving ? 'disabled' : ''}}" bindtap="onSave">
+      <view wx:if="{{editingId}}" class="btn ghost {{busy ? 'disabled' : ''}}" bindtap="onCancelEdit">取消</view>
+      <view class="btn {{busy ? 'disabled' : ''}}" bindtap="onSave">
         {{saving ? '保存中…' : (editingId ? '保存修改' : '添加分类')}}
       </view>
     </view>
@@ -48,21 +49,21 @@
         <view class="cat-name">{{item.name}}</view>
         <view class="cat-move">
           <view
-            class="cat-move-btn {{movingId === item.id ? 'disabled' : ''}}"
+            class="cat-move-btn {{busy ? 'disabled' : ''}}"
             data-id="{{item.id}}"
             data-direction="up"
             bindtap="onMove"
           >↑</view>
           <view
-            class="cat-move-btn {{movingId === item.id ? 'disabled' : ''}}"
+            class="cat-move-btn {{busy ? 'disabled' : ''}}"
             data-id="{{item.id}}"
             data-direction="down"
             bindtap="onMove"
           >↓</view>
         </view>
-        <view class="cat-btn" data-id="{{item.id}}" bindtap="onEdit">编辑</view>
+        <view class="cat-btn {{busy ? 'disabled' : ''}}" data-id="{{item.id}}" bindtap="onEdit">编辑</view>
         <view
-          class="cat-btn danger {{deletingId === item.id ? 'disabled' : ''}}"
+          class="cat-btn danger {{busy ? 'disabled' : ''}}"
           data-id="{{item.id}}"
           bindtap="onDelete"
         >{{deletingId === item.id ? '删除中' : '删除'}}</view>

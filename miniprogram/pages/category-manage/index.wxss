@@ -60,6 +60,10 @@
   transform: scale(1.06);
 }
 
+.color-dot.disabled {
+  opacity: 0.6;
+}
+
 .form-actions {
   display: flex;
   gap: 16rpx;

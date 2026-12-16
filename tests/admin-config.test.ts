@@ -2,10 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   collectClosedDates,
+  DEFAULT_CATEGORY_COLOR,
   mergeClosedDates,
   nextTemplateList,
   normalizeCategoryName,
   parseBusinessNumber,
+  sanitizeCategoryList,
   sanitizeTemplateList
 } from '../miniprogram/utils/admin-config'
 import type { MenuTemplate } from '../miniprogram/services/types'
@@ -209,4 +211,25 @@ test('sanitizeTemplateList：畸形模板数据清洗后不抛错', () => {
     now: 500
   })
   assert.equal(next.length, 2)
+})
+
+test('sanitizeCategoryList：畸形分类数据清洗、去重与非法颜色回落', () => {
+  assert.deepEqual(sanitizeCategoryList(null), [])
+  assert.deepEqual(sanitizeCategoryList('oops'), [])
+  assert.deepEqual(sanitizeCategoryList({ id: 'c1', name: 'x' }), [])
+  const cleaned = sanitizeCategoryList([
+    null,
+    'bad',
+    { id: 'c1', name: '  主食  ', color: '#FF5C8A', sort: 10 },
+    { id: 'c1', name: '重复 id', color: '#2D9CFF' },
+    { id: 'c2', name: '   ', color: '#2D9CFF' },
+    { id: 'c3', name: '小炒', color: 'red; background:url(x)' },
+    { _id: 'c4', name: '汤羹', color: '#2D9CFF' },
+    { name: '无 id', color: '#2D9CFF' }
+  ])
+  assert.deepEqual(cleaned, [
+    { id: 'c1', name: '主食', color: '#FF5C8A' },
+    { id: 'c3', name: '小炒', color: DEFAULT_CATEGORY_COLOR },
+    { id: 'c4', name: '汤羹', color: '#2D9CFF' }
+  ])
 })

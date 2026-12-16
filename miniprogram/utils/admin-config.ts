@@ -1,4 +1,4 @@
-import type { MealId, MenuTemplate } from '../services/types'
+import type { Category, MealId, MenuTemplate } from '../services/types'
 
 export const MAX_TEMPLATES_PER_MEAL = 5
 
@@ -201,4 +201,41 @@ export function normalizeCategoryName(
 ): { ok: boolean; name: string } {
   const name = String(raw === undefined || raw === null ? '' : raw).trim()
   return { ok: name.length > 0 && name.length <= maxLength, name }
+}
+
+export const DEFAULT_CATEGORY_COLOR = '#FFD23F'
+
+// 分类列表来自被写坏的缓存或旧云端数据（非数组、null 条目、缺 id/名称、
+// 非法颜色）时统一清洗：跳过坏条目、id 去重（避免 wx:key 冲突）、
+// 非法颜色回落默认色（避免拼进 style 背景）
+export function sanitizeCategoryList(raw: any): Category[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const result: Category[] = []
+  const seen: Record<string, boolean> = {}
+  raw.forEach((item: any) => {
+    if (!item || typeof item !== 'object') {
+      return
+    }
+    const idRaw =
+      item.id !== undefined && item.id !== null ? item.id : item._id
+    const id =
+      idRaw === undefined || idRaw === null ? '' : String(idRaw).trim()
+    if (!id || seen[id]) {
+      return
+    }
+    const name = String(
+      item.name === undefined || item.name === null ? '' : item.name
+    ).trim()
+    if (!name) {
+      return
+    }
+    const color = /^#[0-9a-fA-F]{6}$/.test(item.color || '')
+      ? item.color
+      : DEFAULT_CATEGORY_COLOR
+    seen[id] = true
+    result.push({ id, name, color })
+  })
+  return result
 }
