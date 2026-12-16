@@ -436,6 +436,27 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.10 WXML data-* 属性与 TS dataset 读取一致性：事件处理函数读取的 dataset.xxx
+//      必须能由绑定该处理函数的元素的 data-* 提供；每个 data-* 属性都必须被
+//      同目录 TS 读取过（拼错任一侧都会静默读到 undefined 或成为死属性）。
+const wxmlDataset = require('./wxml-dataset')
+const tsByDir = {}
+for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+  const dir = path.dirname(file)
+  if (!tsByDir[dir]) {
+    tsByDir[dir] = []
+  }
+  tsByDir[dir].push(fs.readFileSync(file, 'utf8'))
+}
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const tsSource = (tsByDir[path.dirname(file)] || []).join('\n')
+  const problems = wxmlDataset.checkWxmlDataset(fs.readFileSync(file, 'utf8'), tsSource)
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
