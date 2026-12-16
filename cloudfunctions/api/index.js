@@ -3225,6 +3225,10 @@ async function createOrder(payload, openid) {
   let scheduledDate = String(payload.scheduledDate || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
     scheduledDate = todayKey
+  } else if (!normalizeDateKey(scheduledDate)) {
+    // JS Date 会把 2 月 30 日、12 月 32 日这类非法日期翻滚到下月，
+    // 翻滚后恰好落在 7 天窗口内时会被放行并存成永远查不到的日子
+    throw new Error('只能预订今天到 7 天内的餐')
   }
   const todayStart = Date.parse(todayKey + 'T00:00:00+08:00')
   const scheduledStart = Date.parse(scheduledDate + 'T00:00:00+08:00')
@@ -3528,7 +3532,9 @@ async function cancelOrder(payload, openid) {
   if (order.status !== 'pending') {
     throw new Error('已经接单啦，不能取消')
   }
-  const cancelReason = String(payload.reason || '').trim().slice(0, 50)
+  const cancelReason = Array.from(String(payload.reason || '').trim())
+    .slice(0, 50)
+    .join('')
   await checkContentSafety(openid, cancelReason)
 
   const entry = {
@@ -3699,7 +3705,8 @@ async function updateOrderSlot(payload, openid) {
   }
   const today = chinaDateString()
   const date = String((payload && payload.scheduledDate) || '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !normalizeDateKey(date)) {
+    // 与下单同样按真实日历回环校验，拦住 2026-02-30 被 Date 翻滚后在窗口内放行
     throw new Error('日期不正确')
   }
   const todayStart = Date.parse(today + 'T00:00:00+08:00')
@@ -3740,16 +3747,24 @@ async function updateOrderSlot(payload, openid) {
   if (menu.exists && menu.open === false) {
     throw new Error('这一餐还没排菜单')
   }
-  const ids = order.items.map(item => item.dishId)
-  const dishRes = await db
-    .collection('dishes')
-    .where({ _id: _.in(ids) })
-    .get()
+  const orderItems = Array.isArray(order.items) ? order.items : []
+  const ids = orderItems
+    .map(item => (item && item.dishId) || '')
+    .filter(Boolean)
   const dishMap = {}
-  dishRes.data.forEach(dish => {
-    dishMap[dish._id] = dish
-  })
-  for (const item of order.items) {
+  if (ids.length) {
+    const dishRes = await db
+      .collection('dishes')
+      .where({ _id: _.in(ids) })
+      .get()
+    dishRes.data.forEach(dish => {
+      dishMap[dish._id] = dish
+    })
+  }
+  for (const item of orderItems) {
+    if (!item) {
+      throw new Error('订单数据不正确')
+    }
     const dish = dishMap[item.dishId]
     if (!dish || dish.status === 'off') {
       throw new Error(`${item.name} 已经下架了`)
@@ -3924,7 +3939,11 @@ async function rateOrder(payload, openid) {
   }
   // 条件更新：读后写窗口里评价被改过（ratedAt 变了）就失败，避免把别人的更新覆盖掉
   const cond = { _id: payload.id, status: 'completed' }
-  cond.ratedAt = order.ratedAt ? order.ratedAt : _.exists(false)
+  // ratedAt 为 0 时字段仍存在，不能用真值判断回落到 exists(false)，否则永远命中不了
+  cond.ratedAt =
+    order.ratedAt === undefined || order.ratedAt === null
+      ? _.exists(false)
+      : order.ratedAt
   const upd = await db
     .collection('orders')
     .where(cond)
@@ -3967,7 +3986,7 @@ async function replyRating(payload, openid) {
     rating: _.in([1, 2, 3])
   }
   // 读后写窗口里如果顾客改了评价，ratedAt 会变，条件更新就不会命中
-  if (order.ratedAt) {
+  if (order.ratedAt !== undefined && order.ratedAt !== null) {
     cond.ratedAt = order.ratedAt
   }
   const upd = await db

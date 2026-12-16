@@ -32,7 +32,10 @@ import type {
 import { STATUS_STEP_TEXT } from '../utils/constants'
 import { dateInputString } from '../utils/format'
 import { normalizeCategoryName, sanitizeDeadline } from '../utils/admin-config'
-import { normalizeMenuDateKey } from '../utils/menu-date'
+import {
+  isValidCalendarDateKey,
+  normalizeMenuDateKey
+} from '../utils/menu-date'
 
 const ORDERS_KEY = 'kfl_orders_v1'
 const MIN_RATED_DISH_ORDERS = 2
@@ -1425,6 +1428,17 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   let scheduledDate = String(payload.scheduledDate || todayDate)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
     scheduledDate = todayDate
+  } else if (!isValidCalendarDateKey(scheduledDate)) {
+    // 与云函数一致：2026-02-30 这类日期会被 Date 翻滚，不能当合法预订日
+    throw new Error('只能预订今天到 7 天内的餐')
+  }
+  const maxOrderDate = new Date()
+  maxOrderDate.setDate(maxOrderDate.getDate() + 7)
+  if (
+    scheduledDate < todayDate ||
+    scheduledDate > dateInputString(maxOrderDate)
+  ) {
+    throw new Error('只能预订今天到 7 天内的餐')
   }
   const isToday = scheduledDate === todayDate
   const nowDate = new Date()
@@ -1529,13 +1543,15 @@ export async function cancelOrder(
   const orders = loadOrders()
   const order = orders.find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (order.status !== 'pending') {
     throw new Error('已经接单啦，不能取消')
   }
   order.status = 'cancelled'
-  order.cancelReason = String(reason || '').trim().slice(0, 50)
+  order.cancelReason = Array.from(String(reason || '').trim())
+    .slice(0, 50)
+    .join('')
   order.cancelledBy = 'customer'
   order.timeline.push({
     status: 'cancelled',
@@ -1624,7 +1640,7 @@ export async function updateOrderSlot(
   await delay(80)
   const order = loadOrders().find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (order.status !== 'pending') {
     throw new Error('接单后就不能改时间啦')
@@ -1632,7 +1648,10 @@ export async function updateOrderSlot(
   if (['breakfast', 'lunch', 'dinner'].indexOf(meal) === -1) {
     throw new Error('餐次不正确')
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate) ||
+    !isValidCalendarDateKey(scheduledDate)
+  ) {
     throw new Error('日期不正确')
   }
   const today = dateInputString()

@@ -4477,6 +4477,57 @@ async function run() {
   assert.strictEqual(res.ok, false)
   assert.ok(String(res.error).indexOf('订单不存在') > -1)
 
+  // 非法日历日期会被 JS Date 翻滚到次月（12 月 32 日 → 1 月 1 日）：
+  // 把时钟固定在月末，让翻滚结果恰好落在 7 天窗口内，验证下单/改期都按真实日历拒绝
+  const realDateNow = Date.now
+  const monthEndNoon = Date.parse('2026-12-30T12:00:00+08:00')
+  Date.now = () => monthEndNoon
+  try {
+    res = await call(
+      'createOrder',
+      {
+        items: [{ dishId: 'd02', qty: 1, specs: [] }],
+        meal: 'dinner',
+        expectedTime: '18:00',
+        mode: '在家吃',
+        scheduledDate: '2026-12-32'
+      },
+      'girl-openid'
+    )
+    assert.strictEqual(res.ok, false)
+    assert.ok(String(res.error).indexOf('只能预订今天到 7 天内的餐') > -1)
+    res = await call(
+      'createOrder',
+      {
+        items: [{ dishId: 'd02', qty: 1, specs: [] }],
+        meal: 'dinner',
+        expectedTime: '18:00',
+        mode: '在家吃',
+        scheduledDate: '2026-12-30'
+      },
+      'girl-openid'
+    )
+    assert.strictEqual(res.ok, true)
+    const calendarOrderId = res.data.id
+    res = await call(
+      'updateOrderSlot',
+      { id: calendarOrderId, meal: 'dinner', scheduledDate: '2026-12-32' },
+      'girl-openid'
+    )
+    assert.strictEqual(res.ok, false)
+    assert.ok(String(res.error).indexOf('日期不正确') > -1)
+    res = await call(
+      'updateOrderSlot',
+      { id: calendarOrderId, meal: 'dinner', scheduledDate: '2027-01-01' },
+      'girl-openid'
+    )
+    assert.strictEqual(res.ok, true)
+    assert.strictEqual(res.data.scheduledDate, '2027-01-01')
+    await call('cancelOrder', { id: calendarOrderId }, 'girl-openid')
+  } finally {
+    Date.now = realDateNow
+  }
+
   // 改到另一天：期望时间保留；改到今天且所选时刻已过点：回退「尽快」
   // 用 00:00 构造「一定已过点」的期望时间，避免中午前跑 smoke 时 12:30 还没过点导致结果随钟点变化
   await call(

@@ -213,3 +213,77 @@ test('demo 留言/催单/改备注：缺单报「订单不存在」、催单 5 �
   assert.equal(changed.note, '多放饭')
   assert.ok(changed.noteUpdatedAt > 0)
 })
+
+test('demo cancelOrder/updateOrderSlot：缺单报「订单不存在」、原因按码点截断、非法日历日期拒绝', async () => {
+  resetStorage()
+  const format = require('../miniprogram/utils/format')
+  const today = format.dateInputString()
+  const tomorrow = format.dateInputString(
+    new Date(Date.now() + 24 * 60 * 60 * 1000)
+  )
+  await seedOrders([
+    makeOrder('slot-pending', { scheduledDate: today, expectedTime: '00:00' }),
+    makeOrder('slot-done', { status: 'completed' })
+  ])
+  const demo = freshDemo()
+  await expectError(() => demo.cancelOrder('no-such-order'), /订单不存在/)
+  await expectError(
+    () => demo.updateOrderSlot('no-such-order', 'dinner', tomorrow),
+    /订单不存在/
+  )
+  await expectError(
+    () => demo.updateOrderSlot('slot-done', 'dinner', tomorrow),
+    /接单后就不能改时间啦/
+  )
+  await expectError(
+    () => demo.updateOrderSlot('slot-pending', 'dinner', '2026-02-30'),
+    /日期不正确/
+  )
+  const emoji = '😀'
+  const cancelled = await demo.cancelOrder('slot-pending', emoji.repeat(60))
+  assert.equal(Array.from(cancelled.cancelReason).length, 50)
+  assert.equal(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+      cancelled.cancelReason
+    ),
+    false,
+    '不能留下孤立代理项'
+  )
+
+  const { isValidCalendarDateKey } = require('../miniprogram/utils/menu-date')
+  assert.equal(isValidCalendarDateKey('2026-02-30'), false)
+  assert.equal(isValidCalendarDateKey('2026-12-32'), false)
+  assert.equal(isValidCalendarDateKey('2026-02-29'), false)
+  assert.equal(isValidCalendarDateKey('2024-02-29'), true)
+})
+
+test('demo createOrder：预订日期与云函数同口径，仅允许今天到 7 天内且拒绝非法日历日期', async () => {
+  resetStorage()
+  await freshDemo().getAllOrders()
+  const demo = freshDemo()
+  const format = require('../miniprogram/utils/format')
+  const base = {
+    items: [{ dishId: 'd02', qty: 1, specs: [] }],
+    meal: 'dinner',
+    expectedTime: '18:00',
+    mode: '在家吃',
+    amount: 16
+  }
+  const day = (offset: number) =>
+    format.dateInputString(new Date(Date.now() + offset * 24 * 60 * 60 * 1000))
+  await expectError(
+    () => demo.createOrder({ ...base, scheduledDate: '2026-02-30' }),
+    /只能预订今天到 7 天内的餐/
+  )
+  await expectError(
+    () => demo.createOrder({ ...base, scheduledDate: day(9) }),
+    /只能预订今天到 7 天内的餐/
+  )
+  await expectError(
+    () => demo.createOrder({ ...base, scheduledDate: day(-2) }),
+    /只能预订今天到 7 天内的餐/
+  )
+  const created = await demo.createOrder({ ...base, scheduledDate: day(1) })
+  assert.equal(created.scheduledDate, day(1))
+  assert.equal(created.status, 'pending')
+})

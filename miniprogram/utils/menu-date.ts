@@ -1,7 +1,10 @@
 const MENU_RANGE_MESSAGE = '只能安排今天到 7 天内的菜单'
 const DAY_MS = 24 * 60 * 60 * 1000
 
-function isValidCalendarDate(text: string): boolean {
+export function isValidCalendarDateKey(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return false
+  }
   const parts = text.split('-').map(Number)
   const year = parts[0]
   const month = parts[1]
@@ -25,7 +28,7 @@ export function normalizeMenuDateKey(value: any, todayKey: string): string {
   let date = String(value || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     date = todayKey
-  } else if (!isValidCalendarDate(date)) {
+  } else if (!isValidCalendarDateKey(date)) {
     throw new Error(MENU_RANGE_MESSAGE)
   }
   const todayStart = Date.parse(todayKey + 'T00:00:00+08:00')
