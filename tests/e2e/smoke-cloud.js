@@ -2474,6 +2474,34 @@ async function run() {
   assert.strictEqual(res.data.open, true)
   ensure('menus').delete(todayKey + '_breakfast')
 
+  // 周饭表同样过滤 dishIds 里的非字符串脏值
+  ensure('menus').set(todayKey + '_breakfast', {
+    _id: todayKey + '_breakfast',
+    date: todayKey,
+    meal: 'breakfast',
+    dishIds: ['d02', 5, null, 'd01'],
+    open: true
+  })
+  res = await call('getWeekMenus', {}, 'girl-openid')
+  assert.strictEqual(res.ok, true)
+  assert.deepStrictEqual(res.data.days[0].menus[0].dishIds, ['d02', 'd01'])
+  ensure('menus').delete(todayKey + '_breakfast')
+
+  // 非法日历日期（2 月 31 日会被 Date 翻滚到下月）直接拒绝，不落库成查不到的菜单
+  res = await call(
+    'saveMenu',
+    { date: '2026-02-31', meal: 'lunch', dishIds: ['d01'], open: true },
+    'admin-openid'
+  )
+  assert.strictEqual(res.ok, false)
+  assert.ok(String(res.error).indexOf('只能安排今天到 7 天内') > -1)
+  res = await call(
+    'getMenuForDate',
+    { date: '2026-13-01', meal: 'lunch' },
+    'girl-openid'
+  )
+  assert.strictEqual(res.ok, false)
+
   // 删除菜单遇到瞬时数据库错误要原样上抛，不能吞掉假报成功；缺文档仍视为已删除
   res = await call(
     'saveMenu',

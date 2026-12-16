@@ -32,6 +32,7 @@ import type {
 import { STATUS_STEP_TEXT } from '../utils/constants'
 import { dateInputString } from '../utils/format'
 import { normalizeCategoryName, sanitizeDeadline } from '../utils/admin-config'
+import { normalizeMenuDateKey } from '../utils/menu-date'
 
 const ORDERS_KEY = 'kfl_orders_v1'
 const MIN_RATED_DISH_ORDERS = 2
@@ -42,6 +43,7 @@ const BUSINESS_KEY = 'kfl_business_v1'
 const PROFILE_KEY = 'kfl_profile_v1'
 const COUPONS_KEY = 'kfl_coupons_v1'
 const MENUS_KEY = 'kfl_menus_v1'
+const LAST_ROLL_KEY = 'kfl_last_roll_v1'
 
 // 与云函数 updateOrderStatus 的状态流转白名单保持同一口径
 const ALLOWED_TRANSITIONS: Record<string, OrderStatus[]> = {
@@ -3170,11 +3172,21 @@ export async function deleteCoupon(id: string): Promise<{ id: string }> {
 
 export async function rollMenu(): Promise<any> {
   await delay(60)
+  const now = Date.now()
+  const today = chinaDateKey(now)
+  const tomorrow = chinaDateKey(now + 24 * 60 * 60 * 1000)
+  // 与云函数 autoRollMenu 同口径：每天只滚动一次，重复调用既不重建删掉的
+  // 次日菜单，也不再恢复当天手动售罄的菜
+  let lastRoll = ''
+  try {
+    lastRoll = String(wx.getStorageSync(LAST_ROLL_KEY) || '')
+  } catch (e) {
+    lastRoll = ''
+  }
+  if (lastRoll === today) {
+    return { date: tomorrow, menus: [], restored: 0, skipped: true }
+  }
   const menus = loadMenus()
-  const tomorrowDate = new Date()
-  tomorrowDate.setDate(tomorrowDate.getDate() + 1)
-  const tomorrow = dateInputString(tomorrowDate)
-  const today = dateInputString()
   const rolled: MealId[] = []
   const mealsList: MealId[] = ['breakfast', 'lunch', 'dinner']
   for (const meal of mealsList) {
@@ -3190,7 +3202,9 @@ export async function rollMenu(): Promise<any> {
       exists: true,
       date: tomorrow,
       meal,
-      dishIds: current.dishIds.slice(),
+      dishIds: Array.isArray(current.dishIds)
+        ? current.dishIds.filter(id => typeof id === 'string')
+        : [],
       open: current.open !== false
     }
     rolled.push(meal)
@@ -3207,7 +3221,12 @@ export async function rollMenu(): Promise<any> {
   if (restored) {
     persistOverrides()
   }
-  return { date: tomorrow, menus: rolled, restored }
+  try {
+    wx.setStorageSync(LAST_ROLL_KEY, today)
+  } catch (e) {
+    // 记录失败时下次再滚一次，与云函数行为一致
+  }
+  return { date: tomorrow, menus: rolled, restored, skipped: false }
 }
 
 export async function deleteMenu(
@@ -3326,14 +3345,19 @@ export async function getMenuForDate(
   meal: MealId
 ): Promise<DailyMenu> {
   await delay(60)
-  const menu = loadMenus()[`${date}_${meal}`]
+  const safeDate = normalizeDemoMenuDate(date)
+  const safeMeal: MealId =
+    (['breakfast', 'lunch', 'dinner'] as MealId[]).indexOf(meal) > -1
+      ? meal
+      : 'lunch'
+  const menu = loadMenus()[`${safeDate}_${safeMeal}`]
   if (!menu) {
-    return { exists: false, date, meal, dishIds: [], open: true }
+    return { exists: false, date: safeDate, meal: safeMeal, dishIds: [], open: true }
   }
   return {
     exists: true,
-    date,
-    meal,
+    date: safeDate,
+    meal: safeMeal,
     dishIds: Array.isArray(menu.dishIds)
       ? menu.dishIds.filter(id => typeof id === 'string')
       : [],
@@ -3343,21 +3367,7 @@ export async function getMenuForDate(
 
 // 与云函数 normalizeMenuDate 同口径：只能安排今天到 7 天内的菜单
 function normalizeDemoMenuDate(value: any): string {
-  const todayKey = chinaDateKey(Date.now())
-  let date = String(value || '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    date = todayKey
-  }
-  const todayStart = Date.parse(todayKey + 'T00:00:00+08:00')
-  const start = Date.parse(date + 'T00:00:00+08:00')
-  if (
-    !isFinite(start) ||
-    start < todayStart ||
-    start > todayStart + 7 * 24 * 60 * 60 * 1000
-  ) {
-    throw new Error('只能安排今天到 7 天内的菜单')
-  }
-  return date
+  return normalizeMenuDateKey(value, chinaDateKey(Date.now()))
 }
 
 // 演示也按北京时间算日期，和云函数保持同一口径
@@ -3491,7 +3501,15 @@ export async function getWeekMenus(): Promise<WeekMenus> {
           if (!menu) {
             return { exists: false, date, meal, dishIds: [], open: true }
           }
-          return { ...menu }
+          return {
+            exists: true,
+            date,
+            meal,
+            dishIds: Array.isArray(menu.dishIds)
+              ? menu.dishIds.filter(id => typeof id === 'string')
+              : [],
+            open: menu.open !== false
+          }
         })
       }))
     })

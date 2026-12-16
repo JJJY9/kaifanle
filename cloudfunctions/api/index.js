@@ -2244,6 +2244,10 @@ function normalizeMenuDate(value) {
   let date = String(value || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     date = todayKey
+  } else if (!normalizeDateKey(date)) {
+    // JS Date 会把 2 月 31 日这类非法日期静默翻滚到下月，回环校验后直接拒绝，
+    // 否则会被存成一份永远查不到的菜单文档
+    throw new Error('只能安排今天到 7 天内的菜单')
   }
   const todayStart = Date.parse(todayKey + 'T00:00:00+08:00')
   const start = Date.parse(date + 'T00:00:00+08:00')
@@ -2381,7 +2385,9 @@ async function getWeekMenus() {
           exists: true,
           date,
           meal,
-          dishIds: Array.isArray(doc.dishIds) ? doc.dishIds : [],
+          dishIds: Array.isArray(doc.dishIds)
+            ? doc.dishIds.filter(id => typeof id === 'string')
+            : [],
           open: doc.open !== false
         }
       })
