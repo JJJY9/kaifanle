@@ -394,3 +394,134 @@ export function decorateKitchenSpecialDays(days: any): any[] {
       }
     })
 }
+
+export interface KitchenDishViewOptions {
+  keyword?: any
+  filter?: any
+  category?: any
+  lowStockLimit?: any
+}
+
+const DISH_FILTER_KEYS = ['all', 'low', 'soldout', 'off', 'missing', 'cost']
+
+export function normalizeKitchenLowStockLimit(value: any): number {
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 && n <= 99 ? Math.floor(n) : 3
+}
+
+export function isKitchenDishFilterKey(value: any): boolean {
+  return DISH_FILTER_KEYS.indexOf(String(value || '')) > -1
+}
+
+function joinDishText(value: any): string {
+  if (Array.isArray(value)) {
+    return value
+      .filter(item => item !== null && item !== undefined && item !== '')
+      .map(item => String(item))
+      .join(' ')
+  }
+  return typeof value === 'string' ? value : ''
+}
+
+// 厨房菜品管理视图：搜索/分类/状态筛选与计数。
+// 对畸形菜品/分类数据容错（null 条目、tags/ingredients 非数组），避免整块列表渲染抛错。
+export function buildKitchenDishView(
+  dishesInput: any,
+  categoriesInput: any,
+  options: KitchenDishViewOptions
+) {
+  const dishes = (Array.isArray(dishesInput) ? dishesInput : []).filter(
+    dish => dish && typeof dish === 'object'
+  )
+  const seenCategory: Record<string, boolean> = {}
+  const categories: Array<{ id: string; name: string }> = []
+  ;(Array.isArray(categoriesInput) ? categoriesInput : []).forEach(cat => {
+    if (!cat || typeof cat !== 'object' || !cat.id) {
+      return
+    }
+    const id = String(cat.id)
+    if (seenCategory[id]) {
+      return
+    }
+    seenCategory[id] = true
+    categories.push({ id, name: String(cat.name || cat.id) })
+  })
+  const opts = options || {}
+  const keyword = String(
+    opts.keyword === undefined || opts.keyword === null ? '' : opts.keyword
+  )
+    .trim()
+    .toLowerCase()
+  const filter = String(opts.filter || 'all')
+  const category = String(opts.category || 'all')
+  const limit = normalizeKitchenLowStockLimit(opts.lowStockLimit)
+  const low = (dish: any) =>
+    dish.status === 'on' &&
+    typeof dish.stock === 'number' &&
+    dish.stock >= 0 &&
+    dish.stock <= limit
+  const soldout = (dish: any) => dish.status === 'soldout' || dish.stock === 0
+  const noCost = (dish: any) => !(Number(dish.cost) > 0)
+  const categoryName = (categoryId: any) => {
+    const found = categories.find(item => item.id === categoryId)
+    return found ? found.name : ''
+  }
+  const displayDishes = dishes.filter(dish => {
+    if (category !== 'all' && dish.categoryId !== category) {
+      return false
+    }
+    if (keyword) {
+      const haystack = `${dish.name || ''} ${dish.desc || ''} ${categoryName(
+        dish.categoryId
+      )} ${joinDishText(dish.tags)} ${joinDishText(
+        dish.ingredients
+      )}`.toLowerCase()
+      if (haystack.indexOf(keyword) === -1) {
+        return false
+      }
+    }
+    if (filter === 'low') {
+      return low(dish)
+    }
+    if (filter === 'soldout') {
+      return soldout(dish)
+    }
+    if (filter === 'off') {
+      return dish.status === 'off'
+    }
+    if (filter === 'missing') {
+      return !dish.recipe
+    }
+    if (filter === 'cost') {
+      return noCost(dish)
+    }
+    return true
+  })
+  const categoryOptions: Array<{ id: string; name: string }> = [
+    { id: 'all', name: '全部分类' }
+  ].concat(categories)
+  return {
+    displayDishes,
+    dishCategoryOptions: categoryOptions,
+    dishFilters: [
+      { key: 'all', label: '全部', count: dishes.length },
+      { key: 'low', label: '低库存', count: dishes.filter(low).length },
+      {
+        key: 'soldout',
+        label: '售罄',
+        count: dishes.filter(soldout).length
+      },
+      {
+        key: 'off',
+        label: '已下架',
+        count: dishes.filter(dish => dish.status === 'off').length
+      },
+      {
+        key: 'missing',
+        label: '缺做法',
+        count: dishes.filter(dish => !dish.recipe).length
+      },
+      { key: 'cost', label: '缺成本', count: dishes.filter(noCost).length }
+    ]
+  }
+}

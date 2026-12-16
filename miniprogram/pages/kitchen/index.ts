@@ -27,13 +27,16 @@ import {
 import { dateInputString, formatDate, roundMoney } from '../../utils/format'
 import { orderReceiptLines, receiptText } from '../../utils/receipt'
 import {
+  buildKitchenDishView,
   buildKitchenOrderView,
   buildKitchenPrep,
   decorateKitchenSpecialDays,
+  isKitchenDishFilterKey,
   kitchenHistorySearchText,
   kitchenOrderDate,
   kitchenOrderItems,
-  kitchenOrderSearchText
+  kitchenOrderSearchText,
+  normalizeKitchenLowStockLimit
 } from '../../utils/kitchen-view'
 import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
@@ -417,6 +420,7 @@ Page({
       // 静默轮询只拉订单；菜品只在非静默加载时刷新；
       // 统计最多每 5 分钟刷新一次，节省云端读取
       let dishes = this.data.dishes
+      const dishSnapshot = dishes
       let stats = this.data.stats
       let statsRefreshed = false
       let todayClosed = this.data.todayClosed
@@ -447,7 +451,9 @@ Page({
           getDishes(),
           getCategories().catch(() => [] as any[])
         ])
-        dishes = Array.isArray(dishList) ? dishList : []
+        dishes = (Array.isArray(dishList) ? dishList : []).filter(
+          dish => dish && typeof dish === 'object'
+        )
         if (Array.isArray(categories) && categories.length) {
           this._categories = categories
         }
@@ -675,6 +681,12 @@ Page({
         this._rawOrders = orders
       }
 
+      // 等待期间可能完成了补货/改价等菜品操作：静默轮询不拉菜品，落盘时用最新的一份，
+      // 避免把操作结果覆盖回旧快照
+      if (silent && this.data.dishes !== dishSnapshot) {
+        dishes = this.data.dishes
+      }
+
       const todayQueue = silent
         ? {
             ...this.data.todayQueue,
@@ -694,6 +706,7 @@ Page({
               ).length,
             lowStock: dishes.filter(
               dish =>
+                dish &&
                 dish.status === 'on' &&
                 typeof dish.stock === 'number' &&
                 dish.stock >= 0 &&
@@ -986,11 +999,15 @@ Page({
   },
 
   async onMoveDish(e: any) {
-    if (this.data.movingId) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const direction = e.currentTarget.dataset.direction
+    const dataset = (e && e.currentTarget && e.currentTarget.dataset) || {}
+    const id = dataset.id
+    const direction = dataset.direction
+    if (!id || (direction !== 'up' && direction !== 'down')) {
+      return
+    }
     this.setData({ movingId: id })
     try {
       const res = await moveDish(id, direction)
@@ -1008,10 +1025,14 @@ Page({
   },
 
   async onToggleDish(e: any) {
-    if (this.data.busyDishId) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const id = e.currentTarget.dataset.id
+    const dataset = (e && e.currentTarget && e.currentTarget.dataset) || {}
+    const id = dataset.id
+    if (!id) {
+      return
+    }
     this.setData({ busyDishId: id })
     try {
       await toggleDishStatus(id)
@@ -1027,11 +1048,12 @@ Page({
   },
 
   async onRestock(e: any) {
-    if (this.data.restockingId) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const id = e.currentTarget.dataset.id
-    const dish = (this.data.dishes || []).find(item => item.id === id)
+    const dataset = (e && e.currentTarget && e.currentTarget.dataset) || {}
+    const id = dataset.id
+    const dish = (this.data.dishes || []).find(item => item && item.id === id)
     if (!dish || typeof dish.stock !== 'number') {
       return
     }
@@ -1047,11 +1069,12 @@ Page({
         updated && typeof updated.stock === 'number'
           ? updated.stock
           : nextStock
-      const dishes = this.data.dishes.map(item =>
-        item.id === id ? { ...item, stock } : item
+      const dishes = (this.data.dishes || []).map(item =>
+        item && item.id === id ? { ...item, stock } : item
       )
       const lowStock = dishes.filter(
         item =>
+          item &&
           item.status === 'on' &&
           typeof item.stock === 'number' &&
           item.stock >= 0 &&
@@ -1076,11 +1099,12 @@ Page({
   },
 
   async onRestockAll() {
-    if (this.data.restockingAll) {
+    if (this.isDishOpBusy()) {
       return
     }
     const low = (this.data.dishes || []).filter(
       dish =>
+        dish &&
         dish.status === 'on' &&
         typeof dish.stock === 'number' &&
         dish.stock >= 0 &&
@@ -1090,60 +1114,78 @@ Page({
       wx.showToast({ title: '没有低库存的菜', icon: 'none' })
       return
     }
-    const res: any = await wx.showModal({
-      title: '全部补 5 份？',
-      content: `有 ${low.length} 道菜库存 ≤${this.data.lowStockThreshold || 3} 份，会给每道菜加 5 份。`,
-      confirmText: '补货',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    // 确认框弹出前先占住锁，避免连点弹两个框、两轮补货叠加
+    this.setData({ restockingAll: true })
+    let res: any
+    try {
+      res = await wx.showModal({
+        title: '全部补 5 份？',
+        content: `有 ${low.length} 道菜库存 ≤${this.lowStockLimit()} 份，会给每道菜加 5 份。`,
+        confirmText: '补货',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      this.setData({ restockingAll: false })
       return
     }
-    this.setData({ restockingAll: true })
+    if (!res || !res.confirm) {
+      this.setData({ restockingAll: false })
+      return
+    }
     let done = 0
     let failed = 0
     const failedItems: Array<{ name: string; reason: string }> = []
     const stockMap: Record<string, number> = {}
-    for (const dish of low) {
-      try {
-        const updated = await saveDish({
-          ...dish,
-          stock: Number(dish.stock) + 5,
-          stockBase: dish.stock
-        } as any)
-        stockMap[dish.id] =
-          updated && typeof updated.stock === 'number'
-            ? updated.stock
-            : Number(dish.stock) + 5
-        done++
-      } catch (e: any) {
-        failed++
-        failedItems.push({
-          name: dish.name || dish.id,
-          reason: String((e && e.message) || '操作失败')
-        })
+    try {
+      for (const dish of low) {
+        try {
+          const updated = await saveDish({
+            ...dish,
+            stock: Number(dish.stock) + 5,
+            stockBase: dish.stock
+          } as any)
+          stockMap[dish.id] =
+            updated && typeof updated.stock === 'number'
+              ? updated.stock
+              : Number(dish.stock) + 5
+          done++
+        } catch (e: any) {
+          failed++
+          failedItems.push({
+            name: dish.name || dish.id,
+            reason: String((e && e.message) || '操作失败')
+          })
+        }
       }
+      const dishes = (this.data.dishes || []).map(dish =>
+        dish && stockMap[dish.id] !== undefined
+          ? { ...dish, stock: stockMap[dish.id] }
+          : dish
+      )
+      const lowStock = dishes.filter(
+        dish =>
+          dish &&
+          dish.status === 'on' &&
+          typeof dish.stock === 'number' &&
+          dish.stock >= 0 &&
+          dish.stock <= this.lowStockLimit()
+      ).length
+      this.setData(
+        {
+          dishes,
+          todayQueue: { ...this.data.todayQueue, lowStock },
+          restockingAll: false
+        },
+        () => this.applyDishFilter()
+      )
+    } catch (e: any) {
+      this.setData({ restockingAll: false })
+      wx.showToast({
+        title: String((e && e.message) || '补库存失败').slice(0, 40),
+        icon: 'none'
+      })
+      return
     }
-    const dishes = this.data.dishes.map(dish =>
-      stockMap[dish.id] !== undefined
-        ? { ...dish, stock: stockMap[dish.id] }
-        : dish
-    )
-    const lowStock = dishes.filter(
-      dish =>
-        dish.status === 'on' &&
-        typeof dish.stock === 'number' &&
-        dish.stock >= 0 &&
-        dish.stock <= this.lowStockLimit()
-    ).length
-    this.setData(
-      {
-        dishes,
-        todayQueue: { ...this.data.todayQueue, lowStock },
-        restockingAll: false
-      },
-      () => this.applyDishFilter()
-    )
     if (failedItems.length) {
       this.showBatchFailureModal('补库存', failedItems)
       return
@@ -1167,23 +1209,34 @@ Page({
     if (failures.length > 8) {
       lines.push(`还有 ${failures.length - 8} 道…`)
     }
-    wx.showModal({
+    const modal: any = wx.showModal({
       title: `${failures.length} 道${action}失败`,
       content: lines.join('\n'),
       showCancel: false,
       confirmText: '知道了'
     })
+    if (modal && typeof modal.catch === 'function') {
+      modal.catch(() => {})
+    }
   },
 
-  async onBatchStatus() {
+  releaseBatchLock() {
     if (this.data.batchBusy) {
+      this.setData({ batchBusy: false })
+    }
+  },
+
+  // 统一入口：先占锁再弹 ActionSheet，避免连点弹出两个菜单或两轮批量并发
+  async onBatchStatus() {
+    if (this.isDishOpBusy()) {
       return
     }
-    const list = this.data.displayDishes || []
+    const list = (this.data.displayDishes || []).slice()
     if (!list.length) {
       wx.showToast({ title: '当前筛选没有菜品', icon: 'none' })
       return
     }
+    this.setData({ batchBusy: true })
     let tapIndex = -1
     try {
       const sheet: any = await wx.showActionSheet({
@@ -1197,40 +1250,45 @@ Page({
           `每道补 5 份（${list.length} 道）`
         ]
       })
-      tapIndex = Number(sheet.tapIndex)
+      tapIndex = Number(sheet && sheet.tapIndex)
+    } catch (e) {
+      this.setData({ batchBusy: false })
+      return
+    }
+    try {
+      if (tapIndex === 0 || tapIndex === 1) {
+        await this.runBatchStatus(list, tapIndex === 0 ? 'on' : 'off')
+      } else if (tapIndex === 2) {
+        await this.runBatchPrice(list)
+      } else if (tapIndex === 3) {
+        await this.runBatchCategory(list)
+      } else if (tapIndex === 4) {
+        await this.runBatchRestock(list)
+      }
+    } finally {
+      this.releaseBatchLock()
+    }
+  },
+
+  async runBatchStatus(list: any[], status: 'on' | 'off') {
+    const action = status === 'on' ? '上架' : '下架'
+    let confirm: any
+    try {
+      confirm = await wx.showModal({
+        title: `${action}当前 ${list.length} 道菜？`,
+        content:
+          status === 'off'
+            ? '下架后顾客首页看不到这些菜，可以随时再上架。'
+            : '上架后顾客首页会重新显示这些菜。',
+        confirmText: action,
+        cancelText: '算了'
+      })
     } catch (e) {
       return
     }
-    if (tapIndex === 2) {
-      await this.onBatchPrice()
+    if (!confirm || !confirm.confirm) {
       return
     }
-    if (tapIndex === 3) {
-      await this.onBatchCategory()
-      return
-    }
-    if (tapIndex === 4) {
-      await this.onBatchRestock()
-      return
-    }
-    if (tapIndex !== 0 && tapIndex !== 1) {
-      return
-    }
-    const status: 'on' | 'off' = tapIndex === 0 ? 'on' : 'off'
-    const action = status === 'on' ? '上架' : '下架'
-    const confirm: any = await wx.showModal({
-      title: `${action}当前 ${list.length} 道菜？`,
-      content:
-        status === 'off'
-          ? '下架后顾客首页看不到这些菜，可以随时再上架。'
-          : '上架后顾客首页会重新显示这些菜。',
-      confirmText: action,
-      cancelText: '算了'
-    })
-    if (!confirm.confirm) {
-      return
-    }
-    this.setData({ batchBusy: true })
     const statusMap: Record<string, string> = {}
     let done = 0
     let failed = 0
@@ -1258,13 +1316,14 @@ Page({
         })
       }
     }
-    const dishes = this.data.dishes.map(dish =>
-      statusMap[dish.id]
+    const dishes = (this.data.dishes || []).map(dish =>
+      dish && statusMap[dish.id]
         ? { ...dish, status: statusMap[dish.id] }
         : dish
     )
     const lowStock = dishes.filter(
       item =>
+        item &&
         item.status === 'on' &&
         typeof item.stock === 'number' &&
         item.stock >= 0 &&
@@ -1273,8 +1332,7 @@ Page({
     this.setData(
       {
         dishes,
-        todayQueue: { ...this.data.todayQueue, lowStock },
-        batchBusy: false
+        todayQueue: { ...this.data.todayQueue, lowStock }
       },
       () => this.applyDishFilter()
     )
@@ -1289,14 +1347,23 @@ Page({
   },
 
   async onBatchPrice() {
-    if (this.data.batchBusy) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const list = this.data.displayDishes || []
+    const list = (this.data.displayDishes || []).slice()
     if (!list.length) {
       wx.showToast({ title: '当前筛选没有菜品', icon: 'none' })
       return
     }
+    this.setData({ batchBusy: true })
+    try {
+      await this.runBatchPrice(list)
+    } finally {
+      this.releaseBatchLock()
+    }
+  },
+
+  async runBatchPrice(list: any[]) {
     if (list.length > MAX_BATCH_PRICE_DISHES) {
       wx.showToast({
         title: `一次最多改 ${MAX_BATCH_PRICE_DISHES} 道，先缩小范围`,
@@ -1335,7 +1402,7 @@ Page({
     } catch (e) {
       return
     }
-    if (!input.confirm) {
+    if (!input || !input.confirm) {
       return
     }
     const raw = String(input.content || '')
@@ -1405,10 +1472,9 @@ Page({
     } catch (e) {
       return
     }
-    if (!confirm.confirm) {
+    if (!confirm || !confirm.confirm) {
       return
     }
-    this.setData({ batchBusy: true })
     wx.showLoading({ title: '正在改价', mask: true })
     const priceMap: Record<string, number> = {}
     const problems: string[] = []
@@ -1447,12 +1513,12 @@ Page({
     } finally {
       wx.hideLoading()
     }
-    const dishes = this.data.dishes.map(dish =>
-      priceMap[dish.id] !== undefined
+    const dishes = (this.data.dishes || []).map(dish =>
+      dish && priceMap[dish.id] !== undefined
         ? { ...dish, price: priceMap[dish.id] }
         : dish
     )
-    this.setData({ dishes, batchBusy: false }, () => this.applyDishFilter())
+    this.setData({ dishes }, () => this.applyDishFilter())
     if (problems.length) {
       const summary = [
         failed ? `${failed} 道保存失败` : '',
@@ -1460,7 +1526,7 @@ Page({
       ]
         .filter(Boolean)
         .join('，')
-      wx.showModal({
+      const modal: any = wx.showModal({
         title: '部分菜品没改成功',
         content: `${summary}：${problems.slice(0, 6).join('、')}${
           problems.length > 6 ? ' 等' : ''
@@ -1468,6 +1534,9 @@ Page({
         showCancel: false,
         confirmText: '知道了'
       })
+      if (modal && typeof modal.catch === 'function') {
+        modal.catch(() => {})
+      }
       return
     }
     wx.showToast({
@@ -1477,14 +1546,23 @@ Page({
   },
 
   async onBatchCategory() {
-    if (this.data.batchBusy) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const list = this.data.displayDishes || []
+    const list = (this.data.displayDishes || []).slice()
     if (!list.length) {
       wx.showToast({ title: '当前筛选没有菜品', icon: 'none' })
       return
     }
+    this.setData({ batchBusy: true })
+    try {
+      await this.runBatchCategory(list)
+    } finally {
+      this.releaseBatchLock()
+    }
+  },
+
+  async runBatchCategory(list: any[]) {
     if (list.length > MAX_BATCH_PRICE_DISHES) {
       wx.showToast({
         title: `一次最多移动 ${MAX_BATCH_PRICE_DISHES} 道，先缩小范围`,
@@ -1492,7 +1570,9 @@ Page({
       })
       return
     }
-    const categories = this._categories || []
+    const categories = (this._categories || []).filter(
+      (category: any) => category && typeof category === 'object' && category.id
+    )
     if (!categories.length) {
       wx.showToast({ title: '分类还没加载好', icon: 'none' })
       return
@@ -1500,55 +1580,57 @@ Page({
     let index = -1
     try {
       const sheet: any = await wx.showActionSheet({
-        itemList: categories.map(category => category.name)
+        itemList: categories.map(category => String(category.name || category.id))
       })
-      index = Number(sheet.tapIndex)
+      index = Number(sheet && sheet.tapIndex)
     } catch (e) {
       return
     }
-    const category = categories[index]
+    const category = index >= 0 && index < categories.length ? categories[index] : null
     if (!category) {
       return
     }
-    const targets = list.filter(dish => dish.categoryId !== category.id)
+    const categoryName = String(category.name || category.id)
+    const targets = list.filter(
+      dish => dish && typeof dish === 'object' && dish.categoryId !== category.id
+    )
     if (!targets.length) {
       wx.showToast({ title: '这些菜已经在这个分类', icon: 'none' })
       return
     }
-    const confirm: any = await wx.showModal({
-      title: `移到「${category.name}」？`,
-      content: `当前筛选的 ${targets.length} 道菜会移到「${category.name}」。`,
-      confirmText: '移动',
-      cancelText: '算了'
-    })
-    if (!confirm.confirm) {
+    let confirm: any
+    try {
+      confirm = await wx.showModal({
+        title: `移到「${categoryName}」？`,
+        content: `当前筛选的 ${targets.length} 道菜会移到「${categoryName}」。`,
+        confirmText: '移动',
+        cancelText: '算了'
+      })
+    } catch (e) {
       return
     }
-    this.setData({ batchBusy: true })
+    if (!confirm || !confirm.confirm) {
+      return
+    }
     try {
       const result = await batchUpdateDishCategory(
         targets.map(dish => dish.id),
         category.id
       )
-      const allMoved = Number(result.updated || 0) >= targets.length
+      const updated = Number(result && result.updated) || 0
+      const allMoved = updated >= targets.length
       if (allMoved) {
         const moved: Record<string, boolean> = {}
         targets.forEach(dish => {
           moved[dish.id] = true
         })
-        const dishes = this.data.dishes.map(dish =>
-          moved[dish.id] ? { ...dish, categoryId: category.id } : dish
+        const dishes = (this.data.dishes || []).map(dish =>
+          dish && moved[dish.id] ? { ...dish, categoryId: category.id } : dish
         )
-        this.setData({ dishes, batchBusy: false }, () =>
-          this.applyDishFilter()
-        )
-      } else {
-        this.setData({ batchBusy: false })
+        this.setData({ dishes }, () => this.applyDishFilter())
       }
       wx.showToast({
-        title: result.updated
-          ? `已移动 ${result.updated} 道`
-          : '没有需要移动的菜',
+        title: updated ? `已移动 ${updated} 道` : '没有需要移动的菜',
         icon: 'none'
       })
       if (!allMoved) {
@@ -1556,7 +1638,6 @@ Page({
         await this.load()
       }
     } catch (e: any) {
-      this.setData({ batchBusy: false })
       wx.showToast({
         title: String((e && e.message) || '移动失败').slice(0, 40),
         icon: 'none'
@@ -1565,14 +1646,23 @@ Page({
   },
 
   async onBatchRestock() {
-    if (this.data.batchBusy) {
+    if (this.isDishOpBusy()) {
       return
     }
-    const list = this.data.displayDishes || []
+    const list = (this.data.displayDishes || []).slice()
     if (!list.length) {
       wx.showToast({ title: '当前筛选没有菜品', icon: 'none' })
       return
     }
+    this.setData({ batchBusy: true })
+    try {
+      await this.runBatchRestock(list)
+    } finally {
+      this.releaseBatchLock()
+    }
+  },
+
+  async runBatchRestock(list: any[]) {
     if (list.length > MAX_BATCH_PRICE_DISHES) {
       wx.showToast({
         title: `一次最多补 ${MAX_BATCH_PRICE_DISHES} 道，先缩小范围`,
@@ -1582,6 +1672,8 @@ Page({
     }
     const targets = list.filter(
       dish =>
+        dish &&
+        typeof dish === 'object' &&
         typeof dish.stock === 'number' &&
         dish.stock >= 0 &&
         dish.stock <= 9994
@@ -1590,16 +1682,20 @@ Page({
       wx.showToast({ title: '没有可补库存的菜', icon: 'none' })
       return
     }
-    const confirm: any = await wx.showModal({
-      title: `每道补 5 份？`,
-      content: `当前筛选的 ${targets.length} 道菜会各加 5 份库存。`,
-      confirmText: '补库存',
-      cancelText: '算了'
-    })
-    if (!confirm.confirm) {
+    let confirm: any
+    try {
+      confirm = await wx.showModal({
+        title: `每道补 5 份？`,
+        content: `当前筛选的 ${targets.length} 道菜会各加 5 份库存。`,
+        confirmText: '补库存',
+        cancelText: '算了'
+      })
+    } catch (e) {
       return
     }
-    this.setData({ batchBusy: true })
+    if (!confirm || !confirm.confirm) {
+      return
+    }
     wx.showLoading({ title: '正在补库存', mask: true })
     const stockMap: Record<string, number> = {}
     let done = 0
@@ -1630,13 +1726,14 @@ Page({
     } finally {
       wx.hideLoading()
     }
-    const dishes = this.data.dishes.map(dish =>
-      stockMap[dish.id] !== undefined
+    const dishes = (this.data.dishes || []).map(dish =>
+      dish && stockMap[dish.id] !== undefined
         ? { ...dish, stock: stockMap[dish.id] }
         : dish
     )
     const lowStock = dishes.filter(
       dish =>
+        dish &&
         dish.status === 'on' &&
         typeof dish.stock === 'number' &&
         dish.stock >= 0 &&
@@ -1645,8 +1742,7 @@ Page({
     this.setData(
       {
         dishes,
-        todayQueue: { ...this.data.todayQueue, lowStock },
-        batchBusy: false
+        todayQueue: { ...this.data.todayQueue, lowStock }
       },
       () => this.applyDishFilter()
     )
@@ -1690,101 +1786,29 @@ Page({
   },
 
   applyDishFilter() {
-    const dishes = this.data.dishes || []
-    const keyword = String(this.data.dishKeyword || '')
-      .trim()
-      .toLowerCase()
-    const filter = this.data.dishFilter
-    const category = this.data.dishCategory
-    const low = (dish: any) =>
-      dish.status === 'on' &&
-      typeof dish.stock === 'number' &&
-      dish.stock >= 0 &&
-      dish.stock <= this.lowStockLimit()
-    const soldout = (dish: any) =>
-      dish.status === 'soldout' || dish.stock === 0
-    const noCost = (dish: any) => !(Number(dish.cost) > 0)
-    const displayDishes = dishes.filter(dish => {
-      if (category !== 'all' && dish.categoryId !== category) {
-        return false
-      }
-      if (keyword) {
-        const categoryName =
-          ((this._categories || []).find(
-            (item: any) => item.id === dish.categoryId
-          ) || {}).name || ''
-        const haystack = `${dish.name} ${dish.desc || ''} ${categoryName} ${(
-          dish.tags || []
-        ).join(' ')} ${(dish.ingredients || []).join(' ')}`.toLowerCase()
-        if (haystack.indexOf(keyword) === -1) {
-          return false
-        }
-      }
-      if (filter === 'low') {
-        return low(dish)
-      }
-      if (filter === 'soldout') {
-        return soldout(dish)
-      }
-      if (filter === 'off') {
-        return dish.status === 'off'
-      }
-      if (filter === 'missing') {
-        return !dish.recipe
-      }
-      if (filter === 'cost') {
-        return noCost(dish)
-      }
-      return true
-    })
-    this.setData({
-      displayDishes,
-      dishCategoryOptions: [
-        { id: 'all', name: '全部分类' }
-      ].concat(
-        (this._categories || []).map(category => ({
-          id: category.id,
-          name: category.name
-        }))
-      ),
-      dishFilters: [
-        { key: 'all', label: '全部', count: dishes.length },
-        {
-          key: 'low',
-          label: '低库存',
-          count: dishes.filter(low).length
-        },
-        {
-          key: 'soldout',
-          label: '售罄',
-          count: dishes.filter(soldout).length
-        },
-        {
-          key: 'off',
-          label: '已下架',
-          count: dishes.filter(dish => dish.status === 'off').length
-        },
-        {
-          key: 'missing',
-          label: '缺做法',
-          count: dishes.filter(dish => !dish.recipe).length
-        },
-        {
-          key: 'cost',
-          label: '缺成本',
-          count: dishes.filter(noCost).length
-        }
-      ]
-    })
+    this.setData(
+      buildKitchenDishView(this.data.dishes, this._categories, {
+        keyword: this.data.dishKeyword,
+        filter: this.data.dishFilter,
+        category: this.data.dishCategory,
+        lowStockLimit: this.lowStockLimit()
+      })
+    )
   },
 
   onDishSearch(e: any) {
+    if (this.isDishOpBusy()) {
+      return
+    }
     this.setData({ dishKeyword: String(e.detail.value || '') }, () =>
       this.applyDishFilter()
     )
   },
 
   onDishSearchConfirm(e: any) {
+    if (this.isDishOpBusy()) {
+      return
+    }
     const value = String(
       (e && e.detail && e.detail.value) || this.data.dishKeyword || ''
     )
@@ -1805,6 +1829,9 @@ Page({
   },
 
   onDishHistoryTap(e: any) {
+    if (this.isDishOpBusy()) {
+      return
+    }
     const keyword = String(e.currentTarget.dataset.keyword || '')
     if (!keyword) {
       return
@@ -1830,20 +1857,34 @@ Page({
   },
 
   onClearDishSearch() {
+    if (this.isDishOpBusy()) {
+      return
+    }
     this.setData({ dishKeyword: '' }, () => this.applyDishFilter())
   },
 
   onDishFilter(e: any) {
-    const filter = e.currentTarget.dataset.filter
-    if (filter === this.data.dishFilter) {
+    if (this.isDishOpBusy()) {
+      return
+    }
+    const filter = String(e.currentTarget.dataset.filter || '')
+    if (!isKitchenDishFilterKey(filter) || filter === this.data.dishFilter) {
       return
     }
     this.setData({ dishFilter: filter }, () => this.applyDishFilter())
   },
 
   onDishCategory(e: any) {
-    const category = e.currentTarget.dataset.id
-    if (category === this.data.dishCategory) {
+    if (this.isDishOpBusy()) {
+      return
+    }
+    const category = String(e.currentTarget.dataset.id || '')
+    const known =
+      category === 'all' ||
+      (this._categories || []).some(
+        (item: any) => item && typeof item === 'object' && item.id === category
+      )
+    if (!known || category === this.data.dishCategory) {
       return
     }
     this.setData({ dishCategory: category }, () =>
@@ -1879,10 +1920,18 @@ Page({
   },
 
   lowStockLimit(): number {
-    const value = Number(this.data.lowStockThreshold)
-    return isFinite(value) && value >= 0 && value <= 99
-      ? Math.floor(value)
-      : 3
+    return normalizeKitchenLowStockLimit(this.data.lowStockThreshold)
+  },
+
+  // 菜品管理区任一操作进行中都互斥：批量、全部补 5、单行补货/上下架/排序
+  isDishOpBusy(): boolean {
+    return Boolean(
+      this.data.batchBusy ||
+        this.data.restockingAll ||
+        this.data.restockingId ||
+        this.data.busyDishId ||
+        this.data.movingId
+    )
   },
 
   filterOrders(list: any[]): any[] {
@@ -3124,7 +3173,13 @@ Page({
   },
 
   onEditDish(e: any) {
-    const id = e.currentTarget.dataset.id
+    if (this.isDishOpBusy()) {
+      wx.showToast({ title: '处理中，稍等一下', icon: 'none' })
+      return
+    }
+    const id = e && e.currentTarget && e.currentTarget.dataset
+      ? e.currentTarget.dataset.id
+      : ''
     if (id) {
       wx.navigateTo({ url: '/pages/dish-edit/index?id=' + id })
     }

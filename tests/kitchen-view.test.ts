@@ -1,13 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildKitchenDishView,
   buildKitchenOrderView,
   buildKitchenPrep,
   decorateKitchenSpecialDays,
+  isKitchenDishFilterKey,
   kitchenHistorySearchText,
   kitchenOrderDate,
   kitchenOrderItems,
-  kitchenOrderSearchText
+  kitchenOrderSearchText,
+  normalizeKitchenLowStockLimit
 } from '../miniprogram/utils/kitchen-view'
 import { formatTime } from '../miniprogram/utils/format'
 
@@ -361,4 +364,101 @@ test('decorateKitchenSpecialDays：字符串天数数值化并跳过畸形条目
   assert.equal(list[4].urgent, true)
   assert.equal(list[4].dateText, 'bad')
   assert.deepEqual(decorateKitchenSpecialDays(null), [])
+})
+
+test('buildKitchenDishView：筛选、计数与分类选项与原有口径一致', () => {
+  const categories = [
+    { id: 'c1', name: '主食' },
+    { id: 'c2', name: '小炒' }
+  ]
+  const dishes = [
+    { id: 'd1', name: '蛋炒饭', desc: '粒粒分明', price: 12, categoryId: 'c1', status: 'on', stock: 2, tags: ['招牌'], ingredients: ['鸡蛋'], recipe: '炒' },
+    { id: 'd2', name: '青椒肉丝', desc: '', price: 18, categoryId: 'c2', status: 'on', stock: 0, tags: ['热卖'], ingredients: ['青椒', '猪肉'], recipe: '' },
+    { id: 'd3', name: '酸辣汤', desc: '开胃', price: 8, categoryId: 'c2', status: 'off', stock: 5, cost: 2, tags: '汤羹' },
+    { id: 'd4', name: '不限量凉菜', desc: '', price: 6, categoryId: 'c1', status: 'soldout', stock: -1, recipe: '拌' }
+  ]
+  const all = buildKitchenDishView(dishes, categories, {
+    keyword: '',
+    filter: 'all',
+    category: 'all',
+    lowStockLimit: 3
+  })
+  assert.equal(all.displayDishes.length, 4)
+  assert.deepEqual(
+    all.dishFilters.map(item => [item.key, item.count]),
+    [
+      ['all', 4],
+      ['low', 2],
+      ['soldout', 2],
+      ['off', 1],
+      ['missing', 2],
+      ['cost', 3]
+    ]
+  )
+  assert.deepEqual(all.dishCategoryOptions, [
+    { id: 'all', name: '全部分类' },
+    { id: 'c1', name: '主食' },
+    { id: 'c2', name: '小炒' }
+  ])
+  // 关键词命中分类名、标签、食材
+  const byCategoryName = buildKitchenDishView(dishes, categories, { keyword: '小炒', filter: 'all', category: 'all', lowStockLimit: 3 })
+  assert.deepEqual(byCategoryName.displayDishes.map(d => d.id), ['d2', 'd3'])
+  const byIngredient = buildKitchenDishView(dishes, categories, { keyword: '猪肉', filter: 'all', category: 'all', lowStockLimit: 3 })
+  assert.deepEqual(byIngredient.displayDishes.map(d => d.id), ['d2'])
+  const byTagString = buildKitchenDishView(dishes, categories, { keyword: '汤羹', filter: 'all', category: 'all', lowStockLimit: 3 })
+  assert.deepEqual(byTagString.displayDishes.map(d => d.id), ['d3'])
+  // 分类与状态筛选叠加
+  const cat2Low = buildKitchenDishView(dishes, categories, { keyword: '', filter: 'low', category: 'c2', lowStockLimit: 3 })
+  assert.deepEqual(cat2Low.displayDishes.map(d => d.id), ['d2'])
+  const missing = buildKitchenDishView(dishes, categories, { keyword: '', filter: 'missing', category: 'all', lowStockLimit: 3 })
+  assert.deepEqual(missing.displayDishes.map(d => d.id), ['d2', 'd3'])
+  // 阈值 0：库存 1 不算低库存
+  const zero = buildKitchenDishView(
+    [{ id: 'a', name: 'A', stock: 1, status: 'on' }, { id: 'b', name: 'B', stock: 0, status: 'on' }],
+    [],
+    { keyword: '', filter: 'low', category: 'all', lowStockLimit: 0 }
+  )
+  assert.deepEqual(zero.displayDishes.map(d => d.id), ['b'])
+})
+
+test('buildKitchenDishView：畸形菜品/分类数据不抛错', () => {
+  const view = buildKitchenDishView(
+    [
+      null,
+      'oops',
+      { id: 'd1', name: '番茄炒蛋', tags: { bad: true }, ingredients: 123, stock: '3', status: 'on' },
+      { id: 'd2', name: '土豆丝', tags: null, ingredients: null, stock: 2, status: 'on', price: '9' }
+    ],
+    [null, { id: '', name: '空' }, { id: 'c1' }, 'x', { id: 'c1', name: '重复' }],
+    { keyword: '番茄', filter: 'all', category: 'all', lowStockLimit: 3 }
+  )
+  assert.deepEqual(view.displayDishes.map(d => d.id), ['d1'])
+  assert.deepEqual(
+    view.dishCategoryOptions.map(item => item.id),
+    ['all', 'c1']
+  )
+  assert.equal(view.dishCategoryOptions[1].name, 'c1')
+  assert.equal(view.dishFilters[0].count, 2)
+  // 字符串阈值按数字处理；字符串库存不按低库存算，避免类型混乱
+  const low = buildKitchenDishView(
+    [
+      { id: 'd2', name: '土豆丝', stock: 2, status: 'on' },
+      { id: 'd3', name: '凉拌菜', stock: '1', status: 'on' }
+    ],
+    null,
+    { keyword: null, filter: 'low', category: 'all', lowStockLimit: '3' }
+  )
+  assert.deepEqual(low.displayDishes.map(d => d.id), ['d2'])
+  // 非数组输入
+  const empty = buildKitchenDishView('bad', 'bad', null)
+  assert.deepEqual(empty.displayDishes, [])
+  assert.equal(empty.dishFilters[0].count, 0)
+  // 工具函数
+  assert.equal(normalizeKitchenLowStockLimit('0'), 0)
+  assert.equal(normalizeKitchenLowStockLimit('100'), 3)
+  assert.equal(normalizeKitchenLowStockLimit('abc'), 3)
+  assert.equal(normalizeKitchenLowStockLimit(-1), 3)
+  assert.equal(isKitchenDishFilterKey('low'), true)
+  assert.equal(isKitchenDishFilterKey('nope'), false)
+  assert.equal(isKitchenDishFilterKey(null), false)
 })

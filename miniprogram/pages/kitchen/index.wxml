@@ -501,6 +501,7 @@
         value="{{dishKeyword}}"
         placeholder="搜菜名 / 描述"
         confirm-type="search"
+        disabled="{{batchBusy || restockingAll}}"
         bindinput="onDishSearch"
         bindconfirm="onDishSearchConfirm"
       />
