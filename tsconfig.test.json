@@ -28,6 +28,7 @@
     "miniprogram/utils/footprint.ts",
     "miniprogram/utils/review-view.ts",
     "miniprogram/utils/report-csv.ts",
+    "miniprogram/utils/report-view.ts",
     "miniprogram/utils/orders-view.ts",
     "miniprogram/utils/kitchen-view.ts",
     "miniprogram/utils/home-view.ts",

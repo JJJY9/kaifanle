@@ -13,6 +13,17 @@ import { categoryStatsToCsv, dishRowsToCsv } from '../../utils/report-csv'
 import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { getPixelRatio } from '../../utils/system'
+import {
+  buildCategoryStats,
+  buildDailyBars,
+  buildMonthCompare,
+  buildMonthGoal,
+  buildReportCompare,
+  buildReportHealth,
+  normalizeReportPayload,
+  parseReportHealthFilter,
+  ReportBarView
+} from '../../utils/report-view'
 
 // 同一前缀的旧导出文件在生成新文件前清掉，避免本地用户目录越积越多
 function cleanOldExportFiles(prefix: string) {
@@ -34,12 +45,19 @@ function cleanOldExportFiles(prefix: string) {
   }
 }
 
-interface BarView {
-  date: string
-  label: string
-  amount: number
-  height: number
-  showLabel: boolean
+// 栈满等 navigateTo 失败时改用 redirectTo 打开，避免点击无反应
+function openPage(url: string) {
+  wx.navigateTo({
+    url,
+    fail: () => {
+      wx.redirectTo({
+        url,
+        fail: () => {
+          wx.showToast({ title: '页面打开失败', icon: 'none' })
+        }
+      })
+    }
+  })
 }
 
 Page({
@@ -47,7 +65,7 @@ Page({
     loading: true,
     error: '',
     report: null as KitchenReport | null,
-    bars: [] as BarView[],
+    bars: [] as ReportBarView[],
     maxAmount: 0,
     health: null as any,
     categoryStats: [] as any[],
@@ -83,252 +101,47 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.load().then(() => wx.stopPullDownRefresh())
+    this.load({ silent: true }).then(() => wx.stopPullDownRefresh())
   },
 
-  async load() {
+  async load(options?: { silent?: boolean }) {
+    const silent = Boolean(options && options.silent && this.data.report)
     const seq = ++this._loadSeq
-    this.setData({ loading: true, error: '' })
+    const rev = this._dataRev || 0
+    if (!silent) {
+      this.setData({ loading: true, error: '' })
+    }
     try {
-      const [report, dishes, business, categories] = await Promise.all([
-        getKitchenReport(this.data.range),
-        getDishes(),
-        getBusiness().catch(() => null),
-        getCategories().catch(() => [])
-      ])
+      const [rawReport, rawDishes, business, rawCategories] =
+        await Promise.all([
+          getKitchenReport(this.data.range),
+          getDishes(),
+          getBusiness().catch(() => null),
+          getCategories().catch(() => [])
+        ])
       if (seq !== this._loadSeq) {
         return
       }
-      const thresholdValue = business
-        ? Number(business.lowStockThreshold)
-        : 3
-      const lowStockThreshold =
-        isFinite(thresholdValue) &&
-        thresholdValue >= 0 &&
-        thresholdValue <= 99
-          ? Math.floor(thresholdValue)
-          : 3
-      const health = {
-        total: dishes.length,
-        lowStockThreshold,
-        noRecipe: dishes.filter(dish => !dish.recipe).length,
-        soldout: dishes.filter(
-          dish => dish.status === 'soldout' || dish.stock === 0
-        ).length,
-        off: dishes.filter(dish => dish.status === 'off').length,
-        lowStock: dishes.filter(
-          dish =>
-            dish.status === 'on' &&
-            typeof dish.stock === 'number' &&
-            dish.stock >= 0 &&
-            dish.stock <= lowStockThreshold
-        ).length,
-        noCost: dishes.filter(dish => !(Number(dish.cost) > 0)).length
+      if (rev !== (this._dataRev || 0)) {
+        // 拉取期间本地改了数据（如滞销菜一键切换状态），丢弃旧快照重拉
+        this.load(silent ? { silent: true } : undefined)
+        return
       }
-      const categoryName: Record<string, string> = {}
-      ;(categories || []).forEach((category: any) => {
-        categoryName[category.id] = category.name
-      })
-      const dailyList = Array.isArray(report.daily) ? report.daily : []
-      const rawDishRows = Array.isArray(report.dishRows)
-        ? report.dishRows
-        : []
-      const categoryMap: Record<string, any> = {}
-      rawDishRows.forEach((row: any) => {
-        const id = row.categoryId
-        if (!id || !categoryName[id]) {
-          return
-        }
-        if (!categoryMap[id]) {
-          categoryMap[id] = {
-            id,
-            name: categoryName[id],
-            qty: 0,
-            revenue: 0,
-            cost: 0,
-            profit: 0,
-            costQty: 0,
-            costComplete: true
-          }
-        }
-        const qty = Number(row.qty || 0)
-        categoryMap[id].qty += qty
-        categoryMap[id].revenue += Number(row.revenue || 0)
-        if (qty > 0) {
-          if (row.cost === null || row.cost === undefined) {
-            categoryMap[id].costComplete = false
-          } else {
-            categoryMap[id].cost += Number(row.cost || 0)
-            categoryMap[id].profit += Number(row.profit || 0)
-            categoryMap[id].costQty += qty
-          }
-        }
-      })
-      const categoryStats = Object.keys(categoryMap)
-        .map(id => {
-          const item = categoryMap[id]
-          const revenue = Number(item.revenue.toFixed(2))
-          const hasCost =
-            item.costComplete && item.costQty > 0 && item.cost > 0
-          const cost = hasCost ? Number(item.cost.toFixed(2)) : null
-          const profit = hasCost ? Number(item.profit.toFixed(2)) : null
-          return {
-            id: item.id,
-            name: item.name,
-            qty: item.qty,
-            revenue,
-            cost,
-            profit,
-            margin:
-              hasCost && revenue > 0
-                ? Math.round((profit / revenue) * 100)
-                : null
-          }
-        })
-        .filter(item => item.qty > 0)
-        .sort((a, b) =>
-          this.data.categorySort === 'qty'
-            ? b.qty - a.qty || b.revenue - a.revenue
-            : b.revenue - a.revenue || b.qty - a.qty
-        )
-      const maxAmount = Math.max(
-        0,
-        ...dailyList.map(day => Number(day.amount || 0))
+      const safeReport = normalizeReportPayload(rawReport, this.data.range)
+      const health = buildReportHealth(rawDishes, business)
+      const categoryStats = buildCategoryStats(
+        safeReport.dishRows,
+        rawCategories,
+        this.data.categorySort
       )
-      const scale = Math.max(1, maxAmount)
-      const bars = dailyList.map((day, index) => ({
-        date: day.date,
-        label: day.label,
-        amount: day.amount,
-        height: day.amount
-          ? Math.max(6, Math.round((day.amount / scale) * 100))
-          : 3,
-        showLabel: index % 5 === 0 || index === dailyList.length - 1
-      }))
-      const daily = dailyList
-      const lastWeek = daily.slice(-7)
-      const prevWeek = daily.slice(-14, -7)
-      const sumAmount = (list: any[]) =>
-        Number(
-          list.reduce((sum, day) => sum + Number(day.amount || 0), 0).toFixed(2)
-        )
-      const sumCount = (list: any[]) =>
-        list.reduce((sum, day) => sum + Number(day.count || 0), 0)
-      const thisRevenue = sumAmount(lastWeek)
-      const prevRevenue = sumAmount(prevWeek)
-      const thisCount = sumCount(lastWeek)
-      const prevCount = sumCount(prevWeek)
-      const percent = (now: number, before: number) =>
-        before > 0 ? Math.round(((now - before) / before) * 100) : null
-      const revenueDelta = percent(thisRevenue, prevRevenue)
-      const countDelta = percent(thisCount, prevCount)
-      let compare: any = {
-        thisRevenue,
-        prevRevenue,
-        thisCount,
-        prevCount,
-        revenueDelta,
-        countDelta,
-        revenueText:
-          revenueDelta === null
-            ? prevRevenue > 0 || thisRevenue === 0
-              ? '持平'
-              : '上周还没有营收'
-            : `比上周 ${revenueDelta > 0 ? '+' : ''}${revenueDelta}%`,
-        countText:
-          countDelta === null
-            ? prevCount > 0 || thisCount === 0
-              ? '持平'
-              : '上周还没有订单'
-            : `比上周 ${countDelta > 0 ? '+' : ''}${countDelta}%`,
-        trend:
-          revenueDelta === null
-            ? 'flat'
-            : revenueDelta > 0
-            ? 'up'
-            : revenueDelta < 0
-            ? 'down'
-            : 'flat'
-      }
-      if (report.days === 7) {
-        compare = null
-      }
-      const rawCost: any =
-        report.costStats && typeof report.costStats === 'object'
-          ? report.costStats
-          : {}
-      const costNumber = (value: any) =>
-        isFinite(Number(value)) ? Number(value) : 0
-      const safeCostStats = {
-        qty: costNumber(rawCost.qty),
-        revenue: costNumber(rawCost.revenue),
-        cost: costNumber(rawCost.cost),
-        profit: costNumber(rawCost.profit),
-        margin: costNumber(rawCost.margin)
-      }
-      const safeReport = Object.assign({}, report, {
-        daily: dailyList,
-        dishRows: rawDishRows,
-        topDishes: Array.isArray(report.topDishes) ? report.topDishes : [],
-        slowDishes: Array.isArray(report.slowDishes) ? report.slowDishes : [],
-        mealStats: Array.isArray(report.mealStats) ? report.mealStats : [],
-        topTags: Array.isArray(report.topTags) ? report.topTags : [],
-        topRatedDishes: Array.isArray(report.topRatedDishes)
-          ? report.topRatedDishes
-          : [],
-        costStats: safeCostStats,
-        minRatedOrders:
-          Number.isInteger(Number(report.minRatedOrders)) &&
-          Number(report.minRatedOrders) > 0
-            ? Number(report.minRatedOrders)
-            : 2
-      })
-      const monthlyGoalValue = Number(business && business.monthlyGoal)
-      const monthlyGoal =
-        isFinite(monthlyGoalValue) &&
-        monthlyGoalValue >= 0 &&
-        monthlyGoalValue <= 999999
-          ? Math.floor(monthlyGoalValue)
-          : 0
-      const monthRevenue = Number(safeReport.monthRevenue || 0)
-      const monthGoalPercent =
-        monthlyGoal > 0
-          ? Math.min(100, Math.round((monthRevenue / monthlyGoal) * 100))
-          : 0
-      const monthGoalText =
-        monthlyGoal > 0
-          ? monthRevenue >= monthlyGoal
-            ? '本月达标啦 🎉'
-            : `还差 ¥${Number((monthlyGoal - monthRevenue).toFixed(2))}`
-          : ''
-      const previousMonth = safeReport.previousMonth
-      let monthCompare: any = null
-      if (previousMonth) {
-        const prevRevenue = Number(previousMonth.revenue || 0)
-        const delta = percent(monthRevenue, prevRevenue)
-        const rangeText = `${String(previousMonth.startDate || '').slice(
-          5
-        )} - ${String(previousMonth.endDate || '').slice(5)}`
-        monthCompare = {
-          revenue: prevRevenue,
-          orders: Number(previousMonth.orders || 0),
-          rangeText,
-          text:
-            delta === null
-              ? prevRevenue === 0 && monthRevenue === 0
-                ? '持平'
-                : '上月同期还没有营收'
-              : `较上月同期 ${delta > 0 ? '+' : ''}${delta}%`,
-          trend:
-            delta === null
-              ? 'flat'
-              : delta > 0
-              ? 'up'
-              : delta < 0
-              ? 'down'
-              : 'flat'
-        }
-      }
+      const { bars, maxAmount } = buildDailyBars(safeReport.daily)
+      const compare = buildReportCompare(safeReport.daily, safeReport.days)
+      const { monthlyGoal, monthGoalPercent, monthGoalText } =
+        buildMonthGoal(business, safeReport.monthRevenue)
+      const monthCompare = buildMonthCompare(
+        safeReport.previousMonth,
+        safeReport.monthRevenue
+      )
       this._dataRev = (this._dataRev || 0) + 1
       this.setData({
         report: safeReport,
@@ -342,6 +155,7 @@ Page({
         monthGoalText,
         monthCompare,
         // 数据已刷新：上一份区间的导出/海报提示全部作废
+        error: '',
         exportCount: 0,
         exportedFile: false,
         categoryExportCount: 0,
@@ -354,9 +168,15 @@ Page({
       if (seq !== this._loadSeq) {
         return
       }
+      const message = String((e && e.message) || '月报加载失败').slice(0, 60)
+      if (silent) {
+        // 下拉刷新/静默刷新失败：保留已有月报，只提示错误
+        wx.showToast({ title: message, icon: 'none' })
+        return
+      }
       this.setData({
         loading: false,
-        error: String((e && e.message) || '月报加载失败').slice(0, 60)
+        error: message
       })
     }
   },
@@ -366,7 +186,11 @@ Page({
   },
 
   onRange(e: any) {
-    const range = Number(e.currentTarget.dataset.range) === 7 ? 7 : 30
+    const raw =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.range
+        : 0
+    const range = Number(raw) === 7 ? 7 : 30
     if (range === this.data.range) {
       return
     }
@@ -405,56 +229,72 @@ Page({
     }
     wx.setClipboardData({
       data: lines.join('\n'),
-      success: () => wx.showToast({ title: '小结已复制', icon: 'none' })
+      success: () => wx.showToast({ title: '小结已复制', icon: 'none' }),
+      fail: () =>
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
   onDishTap(e: any) {
-    const id = String((e.currentTarget && e.currentTarget.dataset.id) || '')
+    const id = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.id
+        : '') || ''
+    )
     if (!id) {
       return
     }
-    wx.navigateTo({ url: '/pages/recipe/index?id=' + id })
+    openPage('/pages/recipe/index?id=' + id)
   },
 
   onMealTap(e: any) {
-    const meal = String((e.currentTarget && e.currentTarget.dataset.meal) || '')
+    const meal = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.meal
+        : '') || ''
+    )
     if (['breakfast', 'lunch', 'dinner'].indexOf(meal) === -1) {
       return
     }
-    wx.navigateTo({ url: `/pages/kitchen/index?meal=${meal}` })
+    openPage(`/pages/kitchen/index?meal=${meal}`)
   },
 
   onCategoryTap(e: any) {
-    const id = String((e.currentTarget && e.currentTarget.dataset.id) || '')
+    const id = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.id
+        : '') || ''
+    )
     if (!id) {
       return
     }
-    wx.navigateTo({
-      url: `/pages/kitchen/index?category=${encodeURIComponent(id)}`
-    })
+    openPage(`/pages/kitchen/index?category=${encodeURIComponent(id)}`)
   },
 
   onTagTap(e: any) {
-    const tag = String((e.currentTarget && e.currentTarget.dataset.name) || '')
+    const tag = String(
+      (e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.name
+        : '') || ''
+    )
       .trim()
       .slice(0, 8)
     if (!tag) {
       return
     }
-    wx.navigateTo({
-      url: `/pages/kitchen/index?tag=${encodeURIComponent(tag)}`
-    })
+    openPage(`/pages/kitchen/index?tag=${encodeURIComponent(tag)}`)
   },
 
   onHealthJump(e: any) {
-    const filter = String(e.currentTarget.dataset.filter || '')
+    const filter = parseReportHealthFilter(
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.filter
+        : ''
+    )
     if (!filter) {
       return
     }
-    wx.navigateTo({
-      url: `/pages/kitchen/index?filter=${filter}`
-    })
+    openPage(`/pages/kitchen/index?filter=${filter}`)
   },
 
   async onSlowToggle(e: any) {
@@ -468,6 +308,7 @@ Page({
     try {
       const updated = await toggleDishStatus(dishId)
       if (updated) {
+        const nextStatus = updated.status === 'soldout' ? 'soldout' : 'on'
         const report = this.data.report
         if (report) {
           const previous = report.slowDishes.find(item => item.id === dishId)
@@ -478,14 +319,14 @@ Page({
             const stock = previous.stock
             const wasSoldout =
               previous.status === 'soldout' || stock === 0
-            const isSoldout = updated.status === 'soldout' || stock === 0
+            const isSoldout = nextStatus === 'soldout' || stock === 0
             const wasLow =
               previous.status === 'on' &&
               typeof stock === 'number' &&
               stock >= 0 &&
               stock <= threshold
             const isLow =
-              updated.status === 'on' &&
+              nextStatus === 'on' &&
               typeof stock === 'number' &&
               stock >= 0 &&
               stock <= threshold
@@ -501,12 +342,14 @@ Page({
               )
             }
           }
+          // 本地状态已变更：作废旧海报，并让拉取中的旧快照作废重拉
+          this._dataRev = (this._dataRev || 0) + 1
           this.setData({
             report: {
               ...report,
               slowDishes: report.slowDishes.map(item =>
                 item.id === dishId
-                  ? { ...item, status: updated.status }
+                  ? { ...item, status: nextStatus }
                   : item
               )
             },
@@ -514,7 +357,7 @@ Page({
           })
         }
         wx.showToast({
-          title: updated.status === 'soldout' ? '已设为售罄' : '已恢复供应',
+          title: nextStatus === 'soldout' ? '已设为售罄' : '已恢复供应',
           icon: 'none'
         })
       }
@@ -541,8 +384,14 @@ Page({
       return
     }
     this.setData({ exportingFile: true })
+    const rev = this._dataRev || 0
     try {
       const orders = await this.loadRangeOrders()
+      if (rev !== (this._dataRev || 0)) {
+        this.setData({ exportingFile: false })
+        wx.showToast({ title: '数据已更新，请重新导出', icon: 'none' })
+        return
+      }
       if (!orders.length) {
         this.setData({ exportingFile: false })
         wx.showToast({ title: '当前区间还没有订单', icon: 'none' })
@@ -560,6 +409,16 @@ Page({
           fail: reject
         })
       })
+      if (rev !== (this._dataRev || 0)) {
+        try {
+          wx.getFileSystemManager().unlinkSync(filePath)
+        } catch (err) {
+          // 已过期的导出文件删不掉也不影响本次提示
+        }
+        this.setData({ exportingFile: false })
+        wx.showToast({ title: '数据已更新，请重新导出', icon: 'none' })
+        return
+      }
       this.setData({ exportingFile: false, exportedFile: true })
       if (typeof (wx as any).shareFileMessage === 'function') {
         ;(wx as any).shareFileMessage({
@@ -603,10 +462,14 @@ Page({
           fail: reject
         })
       })
-      const total = Object.keys(backup.counts || {}).reduce(
-        (sum, key) => sum + Number(backup.counts[key] || 0),
-        0
-      )
+      const rawCounts =
+        backup && backup.counts && typeof backup.counts === 'object'
+          ? backup.counts
+          : {}
+      const total = Object.keys(rawCounts).reduce((sum, key) => {
+        const value = Number(rawCounts[key])
+        return sum + (isFinite(value) && value > 0 ? value : 0)
+      }, 0)
       this.setData({
         backupBusy: false,
         backupCount: total,
@@ -669,7 +532,9 @@ Page({
         this.setData({
           categoryExportCount: (this.data.categoryStats || []).length
         })
-      }
+      },
+      fail: () =>
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
     })
   },
 
@@ -682,6 +547,7 @@ Page({
       return
     }
     this.setData({ categoriesFileBusy: true })
+    const rev = this._dataRev || 0
     try {
       cleanOldExportFiles('categories-')
       const filePath = `${wx.env.USER_DATA_PATH}/categories-${Date.now()}.csv`
@@ -694,6 +560,16 @@ Page({
           fail: reject
         })
       })
+      if (rev !== (this._dataRev || 0)) {
+        try {
+          wx.getFileSystemManager().unlinkSync(filePath)
+        } catch (err) {
+          // 已过期的导出文件删不掉也不影响本次提示
+        }
+        this.setData({ categoriesFileBusy: false })
+        wx.showToast({ title: '数据已更新，请重新导出', icon: 'none' })
+        return
+      }
       this.setData({ categoriesFileBusy: false, categoriesFileReady: true })
       if (typeof (wx as any).shareFileMessage === 'function') {
         ;(wx as any).shareFileMessage({
@@ -786,7 +662,12 @@ Page({
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '19px "PingFang SC", sans-serif'
         const detail = [`${row.qty} 份`, `¥${row.revenue}`]
-        if (row.profit !== null && row.profit !== undefined) {
+        if (
+          row.profit !== null &&
+          row.profit !== undefined &&
+          row.margin !== null &&
+          row.margin !== undefined
+        ) {
           detail.push(`毛利 ¥${row.profit} · ${row.margin}%`)
         }
         ctx.fillText(
@@ -896,6 +777,7 @@ Page({
       return
     }
     this.setData({ dishesFileBusy: true })
+    const rev = this._dataRev || 0
     try {
       cleanOldExportFiles('dishes-')
       const filePath = `${wx.env.USER_DATA_PATH}/dishes-${Date.now()}.csv`
@@ -908,6 +790,16 @@ Page({
           fail: reject
         })
       })
+      if (rev !== (this._dataRev || 0)) {
+        try {
+          wx.getFileSystemManager().unlinkSync(filePath)
+        } catch (err) {
+          // 已过期的导出文件删不掉也不影响本次提示
+        }
+        this.setData({ dishesFileBusy: false })
+        wx.showToast({ title: '数据已更新，请重新导出', icon: 'none' })
+        return
+      }
       this.setData({ dishesFileBusy: false, dishesFileReady: true })
       if (typeof (wx as any).shareFileMessage === 'function') {
         ;(wx as any).shareFileMessage({
@@ -937,8 +829,14 @@ Page({
       return
     }
     this.setData({ exporting: true })
+    const rev = this._dataRev || 0
     try {
       const orders = await this.loadRangeOrders()
+      if (rev !== (this._dataRev || 0)) {
+        this.setData({ exporting: false })
+        wx.showToast({ title: '数据已更新，请重新导出', icon: 'none' })
+        return
+      }
       if (!orders.length) {
         this.setData({ exporting: false })
         wx.showToast({ title: '当前区间还没有订单', icon: 'none' })
