@@ -64,6 +64,33 @@ export function mergeClosedDates(
   return result.sort()
 }
 
+// 营业设置页停留跨零点后重建日期选项前，先汇总当前以勾选为准的休息日：
+// 旧窗口内的日期按页面上的开关状态覆盖加载时的旧值，窗口外的旧休息日继续保留
+export function collectClosedDates(
+  previousOptions: Array<{ value: string; closed: boolean }>,
+  previousClosedDates: string[]
+): string[] {
+  const set: Record<string, boolean> = {}
+  ;(Array.isArray(previousClosedDates) ? previousClosedDates : []).forEach(
+    date => {
+      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        set[date] = true
+      }
+    }
+  )
+  ;(Array.isArray(previousOptions) ? previousOptions : []).forEach(option => {
+    if (!option || typeof option.value !== 'string' || !option.value) {
+      return
+    }
+    if (option.closed) {
+      set[option.value] = true
+    } else {
+      delete set[option.value]
+    }
+  })
+  return Object.keys(set).sort()
+}
+
 function nextTemplateId(
   list: MenuTemplate[],
   base: string

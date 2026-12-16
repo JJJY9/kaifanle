@@ -455,6 +455,70 @@ function normalizeMonthlyGoal(value: any): number {
     : 0
 }
 
+// 与云函数 normalizeBusiness 同口径：清洗字符串长度、数值范围、日期格式、
+// 休息日与餐次配置，避免被写坏的本地存储让页面加载崩掉
+function normalizeBusinessData(value: any): Business {
+  const source = value && typeof value === 'object' ? value : {}
+  const business: any = {
+    closedNote: String(source.closedNote || DEFAULT_BUSINESS.closedNote).slice(
+      0,
+      40
+    ),
+    notice: String(source.notice || '').slice(0, 60),
+    noticeFrom: /^\d{4}-\d{2}-\d{2}$/.test(String(source.noticeFrom || ''))
+      ? String(source.noticeFrom)
+      : '',
+    noticeUntil: /^\d{4}-\d{2}-\d{2}$/.test(String(source.noticeUntil || ''))
+      ? String(source.noticeUntil)
+      : '',
+    recommendText:
+      String(source.recommendText || '')
+        .trim()
+        .slice(0, 12) || DEFAULT_BUSINESS.recommendText,
+    lowStockThreshold: normalizeLowStockThreshold(source.lowStockThreshold),
+    dailyGoal: normalizeDailyGoal(source.dailyGoal),
+    monthlyGoal: normalizeMonthlyGoal(source.monthlyGoal),
+    closedDates: [] as string[],
+    weeklyClosed: [] as number[]
+  }
+  if (Array.isArray(source.closedDates)) {
+    source.closedDates.forEach((date: any) => {
+      const text = String(date || '').slice(0, 10)
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(text) &&
+        business.closedDates.indexOf(text) === -1 &&
+        business.closedDates.length < 14
+      ) {
+        business.closedDates.push(text)
+      }
+    })
+  }
+  if (Array.isArray(source.weeklyClosed)) {
+    source.weeklyClosed.forEach((raw: any) => {
+      const day = Number(raw)
+      if (
+        Number.isInteger(day) &&
+        day >= 0 &&
+        day <= 6 &&
+        business.weeklyClosed.indexOf(day) === -1
+      ) {
+        business.weeklyClosed.push(day)
+      }
+    })
+  }
+  ;(['breakfast', 'lunch', 'dinner'] as const).forEach(meal => {
+    const item =
+      source[meal] && typeof source[meal] === 'object' ? source[meal] : {}
+    business[meal] = {
+      open: item.open !== false,
+      deadline: /^\d{2}:\d{2}$/.test(item.deadline || '')
+        ? item.deadline
+        : DEFAULT_BUSINESS[meal].deadline
+    }
+  })
+  return business as Business
+}
+
 function loadBusiness(): Business {
   if (businessCache) {
     return businessCache
@@ -462,26 +526,12 @@ function loadBusiness(): Business {
   try {
     const raw = wx.getStorageSync(BUSINESS_KEY)
     if (raw) {
-      businessCache = JSON.parse(raw)
-      businessCache.lowStockThreshold = normalizeLowStockThreshold(
-        businessCache.lowStockThreshold
-      )
-      businessCache.dailyGoal = normalizeDailyGoal(businessCache.dailyGoal)
-      businessCache.monthlyGoal = normalizeMonthlyGoal(
-        businessCache.monthlyGoal
-      )
-      businessCache.noticeUntil = /^\d{4}-\d{2}-\d{2}$/.test(
-        String(businessCache.noticeUntil || '')
-      )
-        ? String(businessCache.noticeUntil)
-        : ''
-      businessCache.noticeFrom = /^\d{4}-\d{2}-\d{2}$/.test(
-        String(businessCache.noticeFrom || '')
-      )
-        ? String(businessCache.noticeFrom)
-        : ''
-      saveBusiness()
-      return businessCache as Business
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') {
+        businessCache = normalizeBusinessData(parsed) as any
+        saveBusiness()
+        return businessCache as Business
+      }
     }
   } catch (e) {
     // 读取失败则使用默认值
@@ -1886,33 +1936,14 @@ export async function updateWish(payload: {
 
 export async function getBusiness(): Promise<Business> {
   await delay(60)
-  const data = JSON.parse(JSON.stringify(loadBusiness()))
-  data.closedDates = Array.isArray(data.closedDates) ? data.closedDates : []
-  data.weeklyClosed = Array.isArray(data.weeklyClosed)
-    ? data.weeklyClosed
-    : []
-  data.lowStockThreshold = normalizeLowStockThreshold(
-    data.lowStockThreshold
-  )
-  data.dailyGoal = normalizeDailyGoal(data.dailyGoal)
-  data.monthlyGoal = normalizeMonthlyGoal(data.monthlyGoal)
-  data.noticeUntil = /^\d{4}-\d{2}-\d{2}$/.test(
-    String(data.noticeUntil || '')
-  )
-    ? String(data.noticeUntil)
-    : ''
-  data.noticeFrom = /^\d{4}-\d{2}-\d{2}$/.test(
-    String(data.noticeFrom || '')
-  )
-    ? String(data.noticeFrom)
-    : ''
-  return data
+  const data = normalizeBusinessData(loadBusiness())
+  return JSON.parse(JSON.stringify(data))
 }
 
 export async function updateBusiness(payload: Business): Promise<Business> {
   await delay(80)
   const existing = loadBusiness()
-  const next = JSON.parse(JSON.stringify(payload))
+  const next: any = JSON.parse(JSON.stringify(payload || {}))
   if (next.lowStockThreshold === undefined) {
     next.lowStockThreshold = existing.lowStockThreshold
   }
@@ -1935,22 +1966,7 @@ export async function updateBusiness(payload: Business): Promise<Business> {
   if (next.monthlyGoal === undefined) {
     next.monthlyGoal = existing.monthlyGoal
   }
-  next.lowStockThreshold = normalizeLowStockThreshold(
-    next.lowStockThreshold
-  )
-  next.dailyGoal = normalizeDailyGoal(next.dailyGoal)
-  next.monthlyGoal = normalizeMonthlyGoal(next.monthlyGoal)
-  next.noticeUntil = /^\d{4}-\d{2}-\d{2}$/.test(
-    String(next.noticeUntil || '')
-  )
-    ? String(next.noticeUntil)
-    : ''
-  next.noticeFrom = /^\d{4}-\d{2}-\d{2}$/.test(
-    String(next.noticeFrom || '')
-  )
-    ? String(next.noticeFrom)
-    : ''
-  businessCache = next
+  businessCache = normalizeBusinessData(next) as any
   saveBusiness()
   return JSON.parse(JSON.stringify(businessCache))
 }

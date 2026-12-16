@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  collectClosedDates,
   mergeClosedDates,
   nextTemplateList,
   normalizeCategoryName,
@@ -66,6 +67,29 @@ test('mergeClosedDates：非法历史值被忽略，今天正好关闭也会保�
     []
   )
   assert.deepEqual(mergeClosedDates([], [], '2026-12-15'), [])
+})
+
+test('collectClosedDates：页面开关覆盖加载旧值，窗口外旧休息日保留', () => {
+  const options = [
+    { value: '2026-12-15', closed: false },
+    { value: '2026-12-16', closed: true },
+    { value: '2026-12-22', closed: false }
+  ]
+  // 加载时 12-15/12-22 是休息日，但页面已把 12-15 取消、12-22 取消、12-16 勾上；
+  // 12-30 不在当前窗口内，继续保留；非法值丢弃
+  assert.deepEqual(
+    collectClosedDates(options, [
+      'bad',
+      '',
+      '2026-12-15',
+      '2026-12-22',
+      '2026-12-30'
+    ]),
+    ['2026-12-16', '2026-12-30']
+  )
+  assert.deepEqual(collectClosedDates([], ['2026-12-20']), ['2026-12-20'])
+  assert.deepEqual(collectClosedDates([{ value: '', closed: true } as any], []), [])
+  assert.deepEqual(collectClosedDates([] as any, null as any), [])
 })
 
 test('nextTemplateList：同名覆盖、新增不撞 id、每餐封顶且不动其他餐次', () => {

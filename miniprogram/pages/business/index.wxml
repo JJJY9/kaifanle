@@ -25,6 +25,7 @@
         <view class="meal-name">{{item.name}}</view>
         <switch
           checked="{{item.open}}"
+          disabled="{{saving}}"
           color="#FF6B35"
           data-index="{{index}}"
           bindchange="onToggle"
@@ -35,6 +36,7 @@
         <picker
           mode="time"
           value="{{item.deadline}}"
+          disabled="{{saving}}"
           data-index="{{index}}"
           bindchange="onDeadline"
         >
@@ -52,6 +54,7 @@
         class="note"
         placeholder="比如：今天休息，明天见"
         value="{{closedNote}}"
+        disabled="{{saving}}"
         maxlength="40"
         bindinput="onNote"
       />
@@ -61,14 +64,15 @@
         class="note"
         placeholder="比如：今天只有一锅炖菜，先到先得"
         value="{{notice}}"
+        disabled="{{saving}}"
         maxlength="60"
         bindinput="onNotice"
       />
-      <picker mode="date" value="{{noticeFrom}}" bindchange="onNoticeFrom">
+      <picker mode="date" value="{{noticeFrom}}" disabled="{{saving}}" bindchange="onNoticeFrom">
         <view class="note date-line">公告开始显示：{{noticeFrom || '立即显示'}}</view>
       </picker>
       <view wx:if="{{noticeFrom}}" class="note-hint" bindtap="onClearNoticeFrom">点此改回立即显示</view>
-      <picker mode="date" value="{{noticeUntil}}" bindchange="onNoticeUntil">
+      <picker mode="date" value="{{noticeUntil}}" disabled="{{saving}}" bindchange="onNoticeUntil">
         <view class="note date-line">公告显示到：{{noticeUntil || '长期显示'}}</view>
       </picker>
       <view wx:if="{{noticeUntil}}" class="note-hint" bindtap="onClearNoticeUntil">点此改回长期显示</view>
@@ -78,6 +82,7 @@
         class="note"
         placeholder="比如：今日推荐 / 雨天暖胃"
         value="{{recommendText}}"
+        disabled="{{saving}}"
         maxlength="12"
         bindinput="onRecommendText"
       />
@@ -88,6 +93,7 @@
         type="number"
         placeholder="默认 3 份"
         value="{{lowStockThreshold}}"
+        disabled="{{saving}}"
         bindinput="onLowStockThreshold"
       />
       <view class="note-hint">厨房低库存筛选、补货和月报体检按这个份数提醒</view>
@@ -98,6 +104,7 @@
         type="number"
         placeholder="0 表示不设目标"
         value="{{dailyGoal}}"
+        disabled="{{saving}}"
         bindinput="onDailyGoal"
       />
       <view class="note-hint">厨房顶部会显示今天的营收进度，0 表示不显示</view>
@@ -108,6 +115,7 @@
         type="number"
         placeholder="0 表示不设目标"
         value="{{monthlyGoal}}"
+        disabled="{{saving}}"
         bindinput="onMonthlyGoal"
       />
       <view class="note-hint">经营月报会显示本月营收进度，0 表示不显示</view>

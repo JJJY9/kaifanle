@@ -2,7 +2,11 @@ import type { Business, MealId } from '../../services/types'
 import { getBusiness, updateBusiness } from '../../services/api'
 import { MEALS } from '../../utils/constants'
 import { dateInputString } from '../../utils/format'
-import { mergeClosedDates, parseBusinessNumber } from '../../utils/admin-config'
+import {
+  collectClosedDates,
+  mergeClosedDates,
+  parseBusinessNumber
+} from '../../utils/admin-config'
 import { backAfter } from '../../utils/nav'
 
 interface MealView {
@@ -34,11 +38,22 @@ const WEEKDAYS: WeekdayView[] = [
   { value: 0, name: '周日', closed: false }
 ]
 
-function buildDateOptions(): DateView[] {
+const DEFAULT_DEADLINE: Record<MealId, string> = {
+  breakfast: '09:30',
+  lunch: '12:00',
+  dinner: '20:00'
+}
+
+const MAX_CLOSED_DATES = 14
+
+function buildDateOptions(base: Date = new Date()): DateView[] {
   const options: DateView[] = []
   for (let i = 0; i <= 7; i++) {
-    const date = new Date()
-    date.setDate(date.getDate() + i)
+    const date = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + i
+    )
     let label = ''
     if (i === 0) {
       label = '今天'
@@ -79,39 +94,80 @@ Page({
     this.load()
   },
 
+  onShow() {
+    this.syncDates()
+  },
+
+  // 页面停留跨零点后重建「未来 7 天」休息日选项，保留页面上的勾选与窗口外休息日
+  syncDates() {
+    const base = new Date()
+    const today = dateInputString(base)
+    const first = this.data.dateOptions.length
+      ? this.data.dateOptions[0].value
+      : ''
+    if (!this._loaded || !first || first === today) {
+      return
+    }
+    const closedDates = collectClosedDates(
+      this.data.dateOptions,
+      this._closedDates
+    )
+    const dateOptions = buildDateOptions(base).map(option => ({
+      ...option,
+      closed: closedDates.indexOf(option.value) > -1
+    }))
+    this._closedDates = closedDates
+    this.setData({ dateOptions })
+  },
+
   async load() {
     this.setData({ loading: true, loadFailed: false })
     try {
-      const business = await getBusiness()
-      const mealViews: MealView[] = MEALS.map(meal => ({
-        id: meal.id,
-        name: meal.name,
-        open: business[meal.id].open,
-        deadline: business[meal.id].deadline
-      }))
-      const closedDates = Array.isArray(business.closedDates)
+      const business: any = await getBusiness()
+      const mealViews: MealView[] = MEALS.map(meal => {
+        const mealConfig =
+          business[meal.id] && typeof business[meal.id] === 'object'
+            ? business[meal.id]
+            : {}
+        const deadline = /^\d{2}:\d{2}$/.test(String(mealConfig.deadline || ''))
+          ? mealConfig.deadline
+          : DEFAULT_DEADLINE[meal.id]
+        return {
+          id: meal.id,
+          name: meal.name,
+          open: mealConfig.open !== false,
+          deadline
+        }
+      })
+      const closedDates = (Array.isArray(business.closedDates)
         ? business.closedDates
         : []
+      ).filter((date: any) => typeof date === 'string')
+      const closedSet: Record<string, boolean> = {}
+      closedDates.forEach((date: string) => {
+        closedSet[date] = true
+      })
       const dateOptions = buildDateOptions().map(option => ({
         ...option,
-        closed: closedDates.indexOf(option.value) > -1
+        closed: Boolean(closedSet[option.value])
       }))
-      const weeklyClosed = Array.isArray(business.weeklyClosed)
+      const weeklyClosed: number[] = (Array.isArray(business.weeklyClosed)
         ? business.weeklyClosed
         : []
+      ).map(Number)
       const weekdays = WEEKDAYS.map(day => ({
         ...day,
         closed: weeklyClosed.indexOf(day.value) > -1
       }))
       this._loaded = true
-      this._closedDates = closedDates.slice()
+      this._closedDates = closedDates.slice(0, MAX_CLOSED_DATES)
       this.setData({
         mealViews,
-        closedNote: business.closedNote,
-        notice: business.notice || '',
-        noticeFrom: business.noticeFrom || '',
-        noticeUntil: business.noticeUntil || '',
-        recommendText: business.recommendText || '',
+        closedNote: String(business.closedNote || ''),
+        notice: String(business.notice || ''),
+        noticeFrom: String(business.noticeFrom || ''),
+        noticeUntil: String(business.noticeUntil || ''),
+        recommendText: String(business.recommendText || ''),
         lowStockThreshold: String(
           typeof business.lowStockThreshold === 'number'
             ? business.lowStockThreshold
@@ -139,10 +195,16 @@ Page({
   },
 
   onRetryLoad() {
+    if (this.data.saving) {
+      return
+    }
     this.load()
   },
 
   onToggle(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const index = Number(e.currentTarget.dataset.index)
     const mealViews = this.data.mealViews.slice()
     if (!mealViews[index]) {
@@ -153,62 +215,117 @@ Page({
   },
 
   onToggleAll(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const open = String(e.currentTarget.dataset.open) === 'true'
     const mealViews = this.data.mealViews.map(view => ({ ...view, open }))
     this.setData({ mealViews })
   },
 
   onDeadline(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const index = Number(e.currentTarget.dataset.index)
+    const value = String((e.detail && e.detail.value) || '')
+    if (!/^\d{2}:\d{2}$/.test(value)) {
+      return
+    }
     const mealViews = this.data.mealViews.slice()
     if (!mealViews[index]) {
       return
     }
-    mealViews[index].deadline = e.detail.value
+    mealViews[index].deadline = value
     this.setData({ mealViews })
   },
 
   onNote(e: any) {
-    this.setData({ closedNote: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({ closedNote: String((e.detail && e.detail.value) || '') })
   },
 
   onNotice(e: any) {
-    this.setData({ notice: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({ notice: String((e.detail && e.detail.value) || '') })
   },
 
   onNoticeUntil(e: any) {
-    this.setData({ noticeUntil: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    const value = String((e.detail && e.detail.value) || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return
+    }
+    this.setData({ noticeUntil: value })
   },
 
   onClearNoticeUntil() {
+    if (this.data.saving) {
+      return
+    }
     this.setData({ noticeUntil: '' })
   },
 
   onNoticeFrom(e: any) {
-    this.setData({ noticeFrom: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    const value = String((e.detail && e.detail.value) || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return
+    }
+    this.setData({ noticeFrom: value })
   },
 
   onClearNoticeFrom() {
+    if (this.data.saving) {
+      return
+    }
     this.setData({ noticeFrom: '' })
   },
 
   onRecommendText(e: any) {
-    this.setData({ recommendText: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({
+      recommendText: String((e.detail && e.detail.value) || '')
+    })
   },
 
   onLowStockThreshold(e: any) {
-    this.setData({ lowStockThreshold: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({
+      lowStockThreshold: String((e.detail && e.detail.value) || '')
+    })
   },
 
   onDailyGoal(e: any) {
-    this.setData({ dailyGoal: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({ dailyGoal: String((e.detail && e.detail.value) || '') })
   },
 
   onMonthlyGoal(e: any) {
-    this.setData({ monthlyGoal: e.detail.value })
+    if (this.data.saving) {
+      return
+    }
+    this.setData({ monthlyGoal: String((e.detail && e.detail.value) || '') })
   },
 
   onToggleClosedDate(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const value = e.currentTarget.dataset.value
     const dateOptions = this.data.dateOptions.map(option =>
       option.value === value ? { ...option, closed: !option.closed } : option
@@ -217,7 +334,13 @@ Page({
   },
 
   onToggleWeekday(e: any) {
+    if (this.data.saving) {
+      return
+    }
     const value = Number(e.currentTarget.dataset.value)
+    if (!Number.isInteger(value) || value < 0 || value > 6) {
+      return
+    }
     const weekdays = this.data.weekdays.map(day =>
       day.value === value ? { ...day, closed: !day.closed } : day
     )
@@ -291,23 +414,26 @@ Page({
         .map(day => day.value)
     }
     this.data.mealViews.forEach(view => {
+      const deadline = /^\d{2}:\d{2}$/.test(view.deadline)
+        ? view.deadline
+        : DEFAULT_DEADLINE[view.id]
       business[view.id] = {
         open: view.open,
-        deadline: view.deadline
+        deadline
       }
     })
     this.setData({ saving: true })
     try {
       await updateBusiness(business as Business)
       wx.showToast({ title: '已保存', icon: 'none' })
+      // 成功返回上一页前保持保存锁，避免 500ms 窗口内重复提交
       backAfter(500)
     } catch (e: any) {
+      this.setData({ saving: false })
       wx.showToast({
         title: String((e && e.message) || '保存失败').slice(0, 40),
         icon: 'none'
       })
-    } finally {
-      this.setData({ saving: false })
     }
   }
 })
