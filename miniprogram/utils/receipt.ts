@@ -14,6 +14,22 @@ export function orderReceiptLines(order: any): any[] {
   }))
 }
 
+// 汇总整单过敏原（去重、保持出现顺序），畸形条目（非数组/空值）直接跳过
+export function orderAllergenText(items: any): string {
+  const list: string[] = []
+  ;(Array.isArray(items) ? items : []).forEach((item: any) => {
+    const allergens =
+      item && Array.isArray(item.allergens) ? item.allergens : []
+    allergens.forEach((value: any) => {
+      const name = String(value || '').trim()
+      if (name && list.indexOf(name) === -1) {
+        list.push(name)
+      }
+    })
+  })
+  return list.length ? `含：${list.join('、')}` : ''
+}
+
 export function receiptText(order: any, lines: any[]): string {
   const head = [`【张饱饭堂】#${order.no || ''}`]
   const meta = [order.dateText, order.mealText, order.mode, order.expectedTime]

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { orderReceiptLines, receiptText } from '../miniprogram/utils/receipt'
+import { orderAllergenText, orderReceiptLines, receiptText } from '../miniprogram/utils/receipt'
 
 test('orderReceiptLines：单行小计按分四舍五入，避免浮点尾数', () => {
   const lines = orderReceiptLines({
@@ -45,4 +45,29 @@ test('receiptText：包含订单号、菜品、合计与评价回复', () => {
   assert.ok(text.indexOf('规格：大份') > -1)
   assert.ok(text.indexOf('合计 ¥36.3 · 共 3 份') > -1)
   assert.ok(text.indexOf('掌勺人：谢谢喜欢') > -1)
+})
+
+test('orderAllergenText：跨菜去重并保持出现顺序', () => {
+  const text = orderAllergenText([
+    { allergens: ['花生', '牛奶'] },
+    { allergens: [' 花生 ', '鸡蛋'] },
+    { allergens: [] }
+  ])
+  assert.equal(text, '含：花生、牛奶、鸡蛋')
+})
+
+test('orderAllergenText：空订单/缺过敏原返回空串', () => {
+  assert.equal(orderAllergenText([]), '')
+  assert.equal(orderAllergenText(null), '')
+  assert.equal(orderAllergenText([{ name: '旧菜' }]), '')
+  assert.equal(orderAllergenText([{ allergens: ['', '  '] }]), '')
+})
+
+test('orderAllergenText：畸形条目（非数组过敏原/空条目）不抛错', () => {
+  const text = orderAllergenText([
+    null,
+    { allergens: '花生' },
+    { allergens: [null, undefined, '芝麻', 0] }
+  ])
+  assert.equal(text, '含：芝麻')
 })

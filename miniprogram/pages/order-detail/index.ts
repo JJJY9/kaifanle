@@ -4,7 +4,8 @@ import { addOrderToCart } from '../../utils/reorder'
 import { removeEaten } from '../../store/eaten'
 import { favorites } from '../../store/favorites'
 import { sameDayWaitText } from '../../utils/wait'
-import { orderReceiptLines, receiptText } from '../../utils/receipt'
+import { orderAllergenText, orderReceiptLines, receiptText } from '../../utils/receipt'
+import { fitTextByWidth } from '../../utils/canvas-text'
 import { prepareImageForUpload } from '../../utils/image'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { USE_CLOUD } from '../../config'
@@ -72,6 +73,9 @@ Page({
 
   _pollTimer: null as any,
   _loadSeq: 0,
+  _urging: false,
+  _noteEditing: false,
+  _cancelling: false,
 
   onLoad(options: any) {
     this.orderId = options.id || ''
@@ -268,6 +272,14 @@ Page({
             }),
         loading: false
       })
+      // 首次加载失败时轮询会在下一拍因 order 为空自停，重试/下拉刷新成功后要把它接回来
+      if (['pending', 'accepted', 'cooking'].indexOf(order.status) > -1) {
+        if (!this._pollTimer) {
+          this.startPoll()
+        }
+      } else {
+        this.stopPoll()
+      }
     } catch (e: any) {
       if (silent || seq !== this._loadSeq) {
         return
@@ -368,7 +380,9 @@ Page({
     }
     const timeline = Array.isArray(order.timeline) ? order.timeline : []
     if (order.status === 'cancelled') {
-      const last = timeline[timeline.length - 1]
+      const last =
+        timeline.find(item => item && item.status === 'cancelled') ||
+        timeline[timeline.length - 1]
       return [
         {
           status: 'pending',
@@ -392,7 +406,7 @@ Page({
     const currentIndex = FLOW.indexOf(order.status)
     let previousAt = Number(order.createdAt) || 0
     return FLOW.map((status, index) => {
-      const entry = timeline.find(item => item.status === status)
+      const entry = timeline.find(item => item && item.status === status)
       const entryAt = entry ? Number(entry.time) || 0 : 0
       const deltaText =
         entry && index > 0 ? spanText(previousAt, entryAt) : ''
@@ -702,12 +716,15 @@ Page({
         'order.scheduledDate': updated.scheduledDate,
         'order.scheduledText': dateLabel(updated.scheduledDate || ''),
         'order.expectedTime': updated.expectedTime || this.data.order.expectedTime,
+        queueText: '',
         slotEditVisible: false,
         slotMeal: updated.meal,
         slotDate: updated.scheduledDate || this.data.slotDate,
         slotDateText: dateLabel(updated.scheduledDate || '')
       })
       wx.showToast({ title: '时间改好啦', icon: 'none' })
+      // 轮流提示按用餐日期/餐期展示，静默轮询不重算，改完时间要整页重取一次
+      this.load()
     } catch (e: any) {
       wx.showToast({
         title: String((e && e.message) || '改时间失败').slice(0, 40),
@@ -722,42 +739,51 @@ Page({
     const order = this.data.order
     if (
       !order ||
-      ['pending', 'accepted'].indexOf(order.status) === -1
+      ['pending', 'accepted'].indexOf(order.status) === -1 ||
+      this._noteEditing
     ) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '整单备注',
-      editable: true,
-      content: order.note || '',
-      placeholderText: '比如：少放辣、晚点送',
-      confirmText: '保存',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
-      return
-    }
-    const note = String(res.content || '').trim().slice(0, 100)
+    this._noteEditing = true
     try {
-      const updated = await updateOrderNote(order.id, note)
-      if (!updated) {
-        throw new Error('订单不存在')
-      }
-      this.setData({ 'order.note': updated.note || '' })
-      wx.showToast({ title: '备注已更新', icon: 'none' })
-    } catch (e: any) {
-      wx.showToast({
-        title: String((e && e.message) || '改备注失败').slice(0, 40),
-        icon: 'none'
+      const res: any = await wx.showModal({
+        title: '整单备注',
+        editable: true,
+        content: order.note || '',
+        placeholderText: '比如：少放辣、晚点送',
+        confirmText: '保存',
+        cancelText: '算了'
       })
+      if (!res || !res.confirm) {
+        return
+      }
+      const note = Array.from(String(res.content || '').trim())
+        .slice(0, 100)
+        .join('')
+      try {
+        const updated = await updateOrderNote(order.id, note)
+        if (!updated) {
+          throw new Error('订单不存在')
+        }
+        this.setData({ 'order.note': updated.note || '' })
+        wx.showToast({ title: '备注已更新', icon: 'none' })
+      } catch (e: any) {
+        wx.showToast({
+          title: String((e && e.message) || '改备注失败').slice(0, 40),
+          icon: 'none'
+        })
+      }
+    } finally {
+      this._noteEditing = false
     }
   },
 
   async onUrge() {
     const order = this.data.order
-    if (!order || order.urgeCooling) {
+    if (!order || order.urgeCooling || this._urging) {
       return
     }
+    this._urging = true
     try {
       await urgeOrder(order.id)
       wx.showToast({ title: '帮你催啦，掌勺人马上看', icon: 'none' })
@@ -767,6 +793,8 @@ Page({
         title: String((e && e.message) || '催单失败').slice(0, 40),
         icon: 'none'
       })
+    } finally {
+      this._urging = false
     }
   },
 
@@ -909,21 +937,11 @@ Page({
           })
       })
       const order = this.data.order
-      const items = (order.items || []).slice(0, 10)
-      const moreCount = Math.max(0, (order.items || []).length - items.length)
+      const allItems: any[] = Array.isArray(order.items) ? order.items : []
+      const items = allItems.slice(0, 10)
+      const moreCount = Math.max(0, allItems.length - items.length)
       const rows = items.length + (moreCount ? 1 : 0)
-      const allergenList: string[] = []
-      ;(order.items || []).forEach((item: any) => {
-        ;(item.allergens || []).forEach((value: string) => {
-          const allergen = String(value || '').trim()
-          if (allergen && allergenList.indexOf(allergen) === -1) {
-            allergenList.push(allergen)
-          }
-        })
-      })
-      const receiptAllergenText = allergenList.length
-        ? `含：${allergenList.join('、')}`
-        : ''
+      const receiptAllergenText = orderAllergenText(allItems)
       this.setData({ receiptAllergenText })
       const dpr = getPixelRatio()
       const width = 600
@@ -935,6 +953,8 @@ Page({
       canvas.height = height * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
+      const measure = (text: string) => ctx.measureText(text).width
+      const textMaxWidth = width - 96
 
       ctx.fillStyle = '#FFFDF6'
       ctx.fillRect(0, 0, width, height)
@@ -951,9 +971,13 @@ Page({
       ctx.fillText('张饱饭堂 · 小票', 48, 76)
       ctx.font = '23px "PingFang SC", sans-serif'
       ctx.fillText(
-        `#${order.no || ''} · ${order.scheduledText || ''} · ${
-          order.mealText || ''
-        }`,
+        fitTextByWidth(
+          `#${order.no || ''} · ${order.scheduledText || ''} · ${
+            order.mealText || ''
+          }`,
+          textMaxWidth,
+          measure
+        ),
         48,
         118
       )
@@ -961,7 +985,11 @@ Page({
       ctx.fillStyle = '#5C5C5C'
       ctx.font = '20px "PingFang SC", sans-serif'
       ctx.fillText(
-        `${order.mode || ''} · ${order.expectedTime || ''}`,
+        fitTextByWidth(
+          `${order.mode || ''} · ${order.expectedTime || ''}`,
+          textMaxWidth,
+          measure
+        ),
         48,
         188
       )
@@ -974,22 +1002,32 @@ Page({
       ctx.stroke()
       ctx.setLineDash([])
 
-      const fit = (text: string, max: number) =>
-        text.length > max ? text.slice(0, max) + '…' : text
       items.forEach((item: any, index: number) => {
         const y = 244 + index * 64
+        const priceText = `¥${item.lineTotal}`
         ctx.textAlign = 'left'
         ctx.fillStyle = '#111111'
         ctx.font = 'bold 24px "PingFang SC", sans-serif'
-        ctx.fillText(fit(String(item.name || ''), 16), 48, y)
+        const nameMaxWidth = Math.max(
+          60,
+          textMaxWidth - ctx.measureText(priceText).width - 16
+        )
+        ctx.fillText(
+          fitTextByWidth(item.name || '', nameMaxWidth, measure),
+          48,
+          y
+        )
         ctx.textAlign = 'right'
-        ctx.font = 'bold 24px "PingFang SC", sans-serif'
-        ctx.fillText(`¥${item.lineTotal}`, width - 48, y)
+        ctx.fillText(priceText, width - 48, y)
         ctx.textAlign = 'left'
         ctx.fillStyle = '#5C5C5C'
         ctx.font = '18px "PingFang SC", sans-serif'
         ctx.fillText(
-          [`×${item.qty}`, item.specText || ''].filter(Boolean).join(' · '),
+          fitTextByWidth(
+            [`×${item.qty}`, item.specText || ''].filter(Boolean).join(' · '),
+            textMaxWidth,
+            measure
+          ),
           48,
           y + 24
         )
@@ -1021,25 +1059,27 @@ Page({
       ctx.fillStyle = '#5C5C5C'
       ctx.font = '20px "PingFang SC", sans-serif'
       if (order.address) {
-        ctx.fillText(fit(`送到：${order.address}`, 28), 48, infoY)
+        ctx.fillText(
+          fitTextByWidth(`送到：${order.address}`, textMaxWidth, measure),
+          48,
+          infoY
+        )
         infoY += 32
       }
       if (order.note) {
-        ctx.fillText(fit(`备注：${order.note}`, 28), 48, infoY)
+        ctx.fillText(
+          fitTextByWidth(`备注：${order.note}`, textMaxWidth, measure),
+          48,
+          infoY
+        )
         infoY += 32
       }
       if (receiptAllergenText) {
-        let allergenLine = receiptAllergenText
-        const maxAllergenWidth = width - 96
-        if (ctx.measureText(allergenLine).width > maxAllergenWidth) {
-          while (
-            allergenLine.length > 1 &&
-            ctx.measureText(allergenLine + '…').width > maxAllergenWidth
-          ) {
-            allergenLine = allergenLine.slice(0, allergenLine.length - 1)
-          }
-          allergenLine += '…'
-        }
+        const allergenLine = fitTextByWidth(
+          receiptAllergenText,
+          textMaxWidth,
+          measure
+        )
         ctx.fillText(allergenLine, 48, infoY)
         infoY += 32
         this.setData({ receiptAllergenText: allergenLine })
@@ -1097,40 +1137,45 @@ Page({
 
   async onCancelOrder() {
     const order = this.data.order
-    if (!order || order.status !== 'pending') {
+    if (!order || order.status !== 'pending' || this._cancelling) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '取消这一单？',
-      editable: true,
-      content: '',
-      placeholderText: '为什么取消？选填，掌勺人能看到',
-      confirmText: '取消订单',
-      cancelText: '再想想'
-    })
-    if (!res.confirm) {
-      return
-    }
+    this._cancelling = true
     try {
-      const reason = String(res.content || '')
-        .trim()
-        .slice(0, 50)
-      await cancelOrder(order.id, reason)
-      const dateKey =
-        order.scheduledDate ||
-        dateInputString(new Date(order.createdAt))
-      const eatenAt = new Date(dateKey + 'T00:00:00').getTime()
-      removeEaten(
-        (order.items || []).map((item: any) => item.dishId),
-        Number.isFinite(eatenAt) ? eatenAt : 0
-      )
-      wx.showToast({ title: '已取消', icon: 'none' })
-      this.load()
-    } catch (e: any) {
-      wx.showToast({
-        title: String((e && e.message) || '取消失败').slice(0, 40),
-        icon: 'none'
+      const res: any = await wx.showModal({
+        title: '取消这一单？',
+        editable: true,
+        content: '',
+        placeholderText: '为什么取消？选填，掌勺人能看到',
+        confirmText: '取消订单',
+        cancelText: '再想想'
       })
+      if (!res || !res.confirm) {
+        return
+      }
+      try {
+        const reason = Array.from(String(res.content || '').trim())
+          .slice(0, 50)
+          .join('')
+        await cancelOrder(order.id, reason)
+        const dateKey =
+          order.scheduledDate ||
+          dateInputString(new Date(order.createdAt))
+        const eatenAt = new Date(dateKey + 'T00:00:00').getTime()
+        removeEaten(
+          (order.items || []).map((item: any) => item.dishId),
+          Number.isFinite(eatenAt) ? eatenAt : 0
+        )
+        wx.showToast({ title: '已取消', icon: 'none' })
+        this.load()
+      } catch (e: any) {
+        wx.showToast({
+          title: String((e && e.message) || '取消失败').slice(0, 40),
+          icon: 'none'
+        })
+      }
+    } finally {
+      this._cancelling = false
     }
   },
 
