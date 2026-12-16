@@ -329,6 +329,84 @@ for (const file of files.filter(
   }
 }
 
+// 8.8 自定义组件事件与页面 query 参数的一致性：
+//     组件标签上 bind:/catch: 绑定的事件必须是组件 triggerEvent 触发过的；
+//     跳转 url 里传的 query 参数必须是目标页面 onLoad(options) 读取过的字段
+const componentRefs = require('./component-refs')
+const componentEvents = {}
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  let json
+  try {
+    json = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (e) {
+    continue
+  }
+  if (!json || json.component !== true) {
+    continue
+  }
+  const tsFile = file.replace(/\.json$/, '.ts')
+  if (!fs.existsSync(tsFile)) {
+    continue
+  }
+  componentEvents[path.dirname(file)] = componentRefs.extractTriggeredEvents(
+    fs.readFileSync(tsFile, 'utf8')
+  )
+}
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const jsonPath = file.replace(/\.wxml$/, '.json')
+  let ownComponents = {}
+  if (fs.existsSync(jsonPath)) {
+    try {
+      ownComponents =
+        JSON.parse(fs.readFileSync(jsonPath, 'utf8')).usingComponents || {}
+    } catch (e) {
+      ownComponents = {}
+    }
+  }
+  const declared = Object.assign({}, globalComponents, ownComponents)
+  const bindable = {}
+  for (const tag of Object.keys(declared)) {
+    const target = String(declared[tag] || '')
+    if (!target) {
+      continue
+    }
+    const base = target.startsWith('/')
+      ? path.join(ROOT, target)
+      : path.resolve(path.dirname(file), target)
+    const dir = path.dirname(base.replace(/\.(ts|js|json|wxml|wxss)$/, ''))
+    if (componentEvents[dir]) {
+      bindable[tag] = componentEvents[dir]
+    }
+  }
+  const problems = componentRefs.checkComponentEvents(
+    fs.readFileSync(file, 'utf8'),
+    bindable
+  )
+  for (const problem of problems) {
+    errors.push(`${path.relative(ROOT, file)}: ${problem}`)
+  }
+}
+const pageReaders = {}
+for (const page of appJson.pages || []) {
+  const tsFile = path.join(ROOT, page + '.ts')
+  if (fs.existsSync(tsFile)) {
+    pageReaders['/' + page] = componentRefs.extractPageReadParams(
+      fs.readFileSync(tsFile, 'utf8')
+    )
+  }
+}
+const queries = componentRefs.findPageQueries(
+  files
+    .filter(f => /\.(ts|js|wxml)$/.test(f) && !f.endsWith('.d.ts'))
+    .map(f => ({
+      rel: path.relative(ROOT, f).replace(/\\/g, '/'),
+      source: fs.readFileSync(f, 'utf8')
+    }))
+)
+for (const problem of componentRefs.checkPageParams(queries, pageReaders)) {
+  errors.push(problem)
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
