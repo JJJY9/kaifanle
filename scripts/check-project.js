@@ -505,6 +505,76 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.14 自定义组件属性声明一致性：WXML 传给自定义组件的属性必须在组件 TS 的
+//      properties 里声明过（拼错属性名或组件改名后静默失效），反向声明的属性
+//      也必须有页面传过（保留的默认开关在 ALLOW_UNUSED_COMPONENT_PROPS 里豁免）。
+const componentProps = require('./component-props')
+const componentPropsByTag = {}
+const componentPropsPathCache = {}
+function readComponentProps(componentBase) {
+  if (!(componentBase in componentPropsPathCache)) {
+    const tsFile = componentBase + '.ts'
+    componentPropsPathCache[componentBase] = fs.existsSync(tsFile)
+      ? componentProps.extractComponentProperties(fs.readFileSync(tsFile, 'utf8'))
+      : []
+  }
+  return componentPropsPathCache[componentBase]
+}
+function registerUsingComponents(jsonFile, using) {
+  for (const name of Object.keys(using || {})) {
+    const target = using[name]
+    if (typeof target !== 'string') {
+      continue
+    }
+    const base = target.startsWith('/')
+      ? path.join(ROOT, target)
+      : path.resolve(path.dirname(jsonFile), target)
+    componentPropsByTag[name] = readComponentProps(base)
+  }
+}
+registerUsingComponents(path.join(ROOT, 'app.json'), appJson.usingComponents || {})
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  if (file === path.join(ROOT, 'app.json')) {
+    continue
+  }
+  try {
+    registerUsingComponents(
+      file,
+      JSON.parse(fs.readFileSync(file, 'utf8')).usingComponents || {}
+    )
+  } catch (e) {
+    // JSON 解析失败已由第 1 节报告
+  }
+}
+const ALLOW_UNUSED_COMPONENT_PROPS = [
+  // dish-card 的「显示加购按钮」默认开关：当前所有页面都用默认 true，保留给以后隐藏按钮
+  'dish-card.showAdd'
+]
+const allComponentUsages = []
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  for (const problem of componentProps.checkComponentProps(
+    source,
+    componentPropsByTag
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  for (const usage of componentProps.extractComponentUsages(
+    source,
+    Object.keys(componentPropsByTag)
+  )) {
+    allComponentUsages.push(usage)
+  }
+}
+for (const problem of componentProps.findUnusedComponentProps(
+  componentPropsByTag,
+  allComponentUsages,
+  ALLOW_UNUSED_COMPONENT_PROPS
+)) {
+  errors.push(problem)
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
