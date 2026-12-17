@@ -822,6 +822,59 @@ for (const file of files.filter(f => f.endsWith('.ts'))) {
   }
 }
 
+// 8.20 WXSS 引用一致性：var(--x) 引用的自定义属性必须在 app.wxss 或所在文件
+//      WXSS 定义过（带 fallback 的跳过）；animation / animation-name 引用的动画名
+//      必须在当前作用域 @keyframes 定义过（页面可用 app.wxss + 自身，自定义组件
+//      样式隔离只看自身）；定义后从未被使用的 @keyframes 报错。
+const wxssRefs = require('./wxss-refs')
+const wxssFiles = files.filter(f => f.endsWith('.wxss'))
+const appWxssSource = fs.existsSync(appWxssPath)
+  ? fs.readFileSync(appWxssPath, 'utf8')
+  : ''
+const appCssVars = wxssRefs.extractCssVarDefs(appWxssSource)
+const appKeyframes = wxssRefs.extractKeyframes(appWxssSource)
+const isWxssComponent = rel =>
+  rel.startsWith('components/') || rel.startsWith('custom-tab-bar/')
+const pageAnimationRefs = new Set()
+for (const file of wxssFiles) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  if (isWxssComponent(rel)) {
+    continue
+  }
+  for (const name of wxssRefs.extractAnimationRefs(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    pageAnimationRefs.add(name)
+  }
+}
+for (const file of wxssFiles) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  const ownVars = wxssRefs.extractCssVarDefs(source)
+  const ownKeyframes = wxssRefs.extractKeyframes(source)
+  const isComponent = isWxssComponent(rel)
+  const availableVars = new Set([...appCssVars, ...ownVars])
+  for (const problem of wxssRefs.checkWxssVars(source, availableVars)) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  const availableKeyframes = isComponent
+    ? ownKeyframes
+    : new Set([...appKeyframes, ...ownKeyframes])
+  for (const problem of wxssRefs.checkWxssAnimations(
+    source,
+    availableKeyframes
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  const usedNames =
+    rel === 'app.wxss'
+      ? pageAnimationRefs
+      : wxssRefs.extractAnimationRefs(source)
+  for (const problem of wxssRefs.findUnusedKeyframes(source, usedNames)) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
