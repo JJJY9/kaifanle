@@ -1059,6 +1059,20 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.26 WXML 模板表达式 {{ }} 语法与禁止构造：小程序 WXML 表达式只支持 JS 表达式
+//      子集，函数调用（WXS 模块函数除外）、new / function / 箭头函数 / 模板字符串、
+//      赋值运算、分号、括号不匹配、未闭合的 {{ 都会在运行时静默失效或报错（如
+//      {{ name.trim() }} 渲染为空、{{ a = b }} 不比较），check-project 其它节发现不了。
+const wxmlExpr = require('./wxml-expr')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const problem of wxmlExpr.checkWxmlExpressions(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
