@@ -1586,6 +1586,38 @@ const wxToastLoading = require('./wx-toast-loading')
   }
 }
 
+// 8.43 页面跳转 query 参数编解码一致性：url query 是字符串拼接不会自动转义——
+//      动态值（非 id/meal/date/filter/copyFrom 等安全参数）必须整体包在
+//      encodeURIComponent(...) 里，否则含 & # ? 空格等会截断/错位；反过来被编码
+//      的参数目标页 onLoad 必须对 options.xxx 做 decodeURIComponent 再使用。
+//      见 scripts/query-encoding.js。
+const queryEncoding = require('./query-encoding')
+{
+  const pageSources = {}
+  for (const page of appJson.pages || []) {
+    const tsFile = path.join(ROOT, page + '.ts')
+    if (fs.existsSync(tsFile)) {
+      pageSources['/' + page] = fs.readFileSync(tsFile, 'utf8')
+    }
+  }
+  const routeFiles = files
+    .filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+    .map(f => ({
+      rel: path.relative(ROOT, f).replace(/\\/g, '/'),
+      source: fs.readFileSync(f, 'utf8')
+    }))
+  const dynamicQueryCount = queryEncoding.countDynamicQueryValues(routeFiles)
+  for (const problem of queryEncoding.checkQueryEncoding(
+    routeFiles,
+    pageSources
+  )) {
+    errors.push(problem)
+  }
+  if (dynamicQueryCount === 0) {
+    warnings.push('未发现动态 query 参数，跳过 query 编解码一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

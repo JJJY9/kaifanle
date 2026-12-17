@@ -238,6 +238,7 @@ module.exports = {
   extractComponentBindings,
   checkComponentEvents,
   findPageQueries,
+  findOnLoadBody,
   extractPageReadParams,
   checkPageParams
 }

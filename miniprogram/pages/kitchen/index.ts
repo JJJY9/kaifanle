@@ -1836,7 +1836,13 @@ Page({
     if (tag) {
       this.setData({ showHistory: true, historyKeyword: tag })
     }
-    const category = String((options && options.category) || '').trim()
+    let category = String((options && options.category) || '')
+    try {
+      category = decodeURIComponent(category)
+    } catch (e) {
+      // 保留原值
+    }
+    category = category.trim()
     if (category) {
       this._scrollToMenu = true
       this.setData({ dishCategory: category })
