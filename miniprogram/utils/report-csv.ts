@@ -1,7 +1,12 @@
-// 月报 CSV 导出：分类表现与菜品销量，字段全部加引号并转义内部引号
+import { csvQuote } from './csv'
+
+// 月报 CSV 导出：分类表现与菜品销量，字段全部加引号、转义内部引号并防公式注入
 function quote(value: any): string {
-  const text = String(value === null || value === undefined ? '' : value)
-  return `"${text.replace(/"/g, '""')}"`
+  return csvQuote(value)
+}
+
+function rowOf(row: any): any {
+  return row && typeof row === 'object' ? row : {}
 }
 
 export function categoryStatsToCsv(rows: any[]): string {
@@ -10,8 +15,9 @@ export function categoryStatsToCsv(rows: any[]): string {
     return ''
   }
   const header = ['分类', '份数', '营收', '成本', '毛利', '毛利率']
-  const lines = list.map((row: any) =>
-    [
+  const lines = list.map((raw: any) => {
+    const row = rowOf(raw)
+    return [
       row.name,
       row.qty,
       row.revenue,
@@ -21,7 +27,7 @@ export function categoryStatsToCsv(rows: any[]): string {
     ]
       .map(quote)
       .join(',')
-  )
+  })
   return '﻿' + [header.join(','), ...lines].join('\n')
 }
 
@@ -35,8 +41,9 @@ export function dishRowsToCsv(rows: any[]): string {
     return ''
   }
   const header = ['菜品', '状态', '销量', '营收', '成本', '毛利', '毛利率']
-  const lines = list.map(row =>
-    [
+  const lines = list.map((raw: any) => {
+    const row = rowOf(raw)
+    return [
       row.name,
       dishStatusText(row.status),
       row.qty,
@@ -47,6 +54,6 @@ export function dishRowsToCsv(rows: any[]): string {
     ]
       .map(quote)
       .join(',')
-  )
+  })
   return '﻿' + [header.join(','), ...lines].join('\n')
 }

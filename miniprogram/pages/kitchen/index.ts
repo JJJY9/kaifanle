@@ -25,6 +25,7 @@ import {
   mealName
 } from '../../utils/constants'
 import { dateInputString, formatDate, roundMoney } from '../../utils/format'
+import { csvQuote } from '../../utils/csv'
 import { orderReceiptLines, receiptText } from '../../utils/receipt'
 import {
   buildKitchenDishView,
@@ -2291,11 +2292,7 @@ Page({
     if (!rows.length) {
       return ''
     }
-    const quote = (value: any) =>
-      `"${String(value === null || value === undefined ? '' : value).replace(
-        /"/g,
-        '""'
-      )}"`
+    const quote = csvQuote
     const header = ['订单号', '日期', '餐次', '状态', '金额', '评分', '菜品', '备注']
     const lines = rows.map((order: any) =>
       [
@@ -2884,7 +2881,7 @@ Page({
       wx.showToast({ title: '今天还没有要备的菜', icon: 'none' })
       return
     }
-    const quote = (value: string) => `"${String(value).replace(/"/g, '""')}"`
+    const quote = csvQuote
     wx.setClipboardData({
       data:
         '﻿' +

@@ -1,5 +1,6 @@
 import type { Order } from '../services/types'
 import { STATUS_TEXT, mealName } from './constants'
+import { csvQuote } from './csv'
 
 function pad(n: number): string {
   return n < 10 ? '0' + n : String(n)
@@ -12,10 +13,7 @@ function dateTime(ts: number): string {
   )} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function cell(value: any): string {
-  const text = String(value == null ? '' : value).replace(/"/g, '""')
-  return `"${text}"`
-}
+const cell = csvQuote
 
 export function ordersToCsv(orders: Order[]): string {
   const header = [
@@ -35,7 +33,8 @@ export function ordersToCsv(orders: Order[]): string {
   const lines = [header.map(cell).join(',')]
   orders.forEach(order => {
     const items = (order.items || [])
-      .map(item => `${item.name}×${item.qty}`)
+      .map(item => (item ? `${item.name}×${item.qty}` : ''))
+      .filter(Boolean)
       .join('、')
     const rating =
       order.rating === 3 ? '好吃' : order.rating === 2 ? '一般' : order.rating === 1 ? '翻车' : ''
