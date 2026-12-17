@@ -14,6 +14,21 @@ export function navTo(url: string): void {
   })
 }
 
+// 返回上一页：没有上一页（分享/编译直达，页面栈只有一页）或 navigateBack
+// 失败时改用 switchTab 退回首页，避免点击返回没有任何反应
+export function navBack(): void {
+  if (getCurrentPages().length <= 1) {
+    wx.switchTab({ url: '/pages/home/index' })
+    return
+  }
+  wx.navigateBack({
+    delta: 1,
+    fail: () => {
+      wx.switchTab({ url: '/pages/home/index' })
+    }
+  })
+}
+
 // 延迟返回上一页：页面在延迟期间被卸载/切走时不再误退别的页面
 export function backAfter(delay = 500): void {
   const page = getCurrentPages().slice(-1)[0]
@@ -23,11 +38,6 @@ export function backAfter(delay = 500): void {
     if (!top || top !== page) {
       return
     }
-    if (pages.length <= 1) {
-      // 直接打开该页（如分享/编译直达）时没有上一页，退回首页而不是静默失败
-      wx.switchTab({ url: '/pages/home/index' })
-      return
-    }
-    wx.navigateBack({ delta: 1 })
+    navBack()
   }, delay)
 }

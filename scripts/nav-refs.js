@@ -309,6 +309,43 @@ function checkNavigateToFallback(source) {
   return problems
 }
 
+// 扫出所有 `wx.navigateBack({ ... })` 对象字面量调用（字符串/注释已掩码，行号可取）。
+function extractNavigateBackCalls(source) {
+  const raw = String(source || '')
+  const masked = maskSource(raw)
+  const re = /\bwx\s*\.\s*navigateBack\s*\(\s*\{/g
+  const out = []
+  let m
+  while ((m = re.exec(masked))) {
+    const brace = m.index + m[0].length - 1
+    const parsed = parseObjectProps(masked, raw, brace)
+    out.push({ index: m.index, line: lineAt(raw, m.index), props: parsed.props })
+  }
+  return out
+}
+
+function countNavigateBackCalls(source) {
+  return extractNavigateBackCalls(source).length
+}
+
+// 校验每个 wx.navigateBack({...}) 都带 fail 回调：页面栈只有一页（分享/编译
+// 直达）时 navigateBack 直接失败且没有任何反应，fail 里须有兜底逻辑（仓内统一
+// 用 utils/nav.ts 的 navBack）。fail 是动态引用（this.onFail / 变量）时静态看
+// 不到兜底，按缺失报错——改成内联回调。
+function checkNavigateBackFallback(source) {
+  const problems = []
+  for (const call of extractNavigateBackCalls(source)) {
+    const at = `第 ${call.line} 行`
+    const fail = call.props.fail
+    if (!fail || !/(?:=>|\bfunction\b)/.test(maskSource(fail.text))) {
+      problems.push(
+        `${at} wx.navigateBack 没有 fail 回调：页面栈只有一页（分享/编译直达）时点击返回没有任何反应，需在 fail 里回首页兜底（或改用 utils/nav.ts 的 navBack）`
+      )
+    }
+  }
+  return problems
+}
+
 module.exports = {
   NAV_METHODS,
   extractNavCalls,
@@ -316,5 +353,8 @@ module.exports = {
   checkNavCalls,
   extractNavigateToCalls,
   countNavigateToCalls,
-  checkNavigateToFallback
+  checkNavigateToFallback,
+  extractNavigateBackCalls,
+  countNavigateBackCalls,
+  checkNavigateBackFallback
 }

@@ -1618,6 +1618,25 @@ const queryEncoding = require('./query-encoding')
   }
 }
 
+// 8.44 navigateBack 无上一页兜底一致性：页面栈只有一页（分享/编译直达）时
+//      wx.navigateBack 直接失败且没有任何反应——每个 wx.navigateBack({...}) 都必须
+//      带 fail 回调兜底（仓内统一用 utils/nav.ts 的 navBack 或 backAfter）。
+//      见 scripts/nav-refs.js。
+{
+  let navBackCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    navBackCallCount += navRefs.countNavigateBackCalls(tsSource)
+    for (const problem of navRefs.checkNavigateBackFallback(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (navBackCallCount === 0) {
+    warnings.push('未发现 wx.navigateBack 调用，跳过返回兜底检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

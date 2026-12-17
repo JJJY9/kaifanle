@@ -44,7 +44,7 @@ import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { TEMPLATE_NEW_ORDER } from '../../config'
 import { getPixelRatio } from '../../utils/system'
-import { navTo } from '../../utils/nav'
+import { navBack, navTo } from '../../utils/nav'
 
 const REPLY_PHRASES = [
   '谢谢喜欢，下次多加点',
@@ -3308,6 +3308,6 @@ Page({
   },
 
   onBack() {
-    wx.navigateBack({ delta: 1 })
+    navBack()
   }
 })

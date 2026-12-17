@@ -228,3 +228,64 @@ test('仓库内全部 TS 的 wx.navigateTo 都带页面栈满兜底', () => {
   })
   assert.ok(total >= 8, `wx.navigateTo 调用数量异常: ${total}`)
 })
+
+test('checkNavigateBackFallback 要求 wx.navigateBack 带 fail 回调', () => {
+  // 裸调用报错
+  const missing = navRefs.checkNavigateBackFallback(
+    `wx.navigateBack({ delta: 1 })`
+  )
+  assert.equal(missing.length, 1)
+  assert.ok(missing[0].indexOf('第 1 行') > -1)
+  assert.ok(missing[0].indexOf('没有 fail 回调') > -1)
+  // 动态 fail 引用静态看不到兜底，按缺失报错
+  const dynamicFail = navRefs.checkNavigateBackFallback(
+    `wx.navigateBack({ delta: 1, fail: this.onFail })`
+  )
+  assert.equal(dynamicFail.length, 1)
+  // 多行对象也能定位行号
+  const multi = navRefs.checkNavigateBackFallback(
+    `const a = 1\nwx.navigateBack({\n  delta: 1\n})`
+  )
+  assert.equal(multi.length, 1)
+  assert.ok(multi[0].indexOf('第 2 行') > -1)
+  // 注释或字符串里的调用不算
+  assert.deepEqual(
+    navRefs.checkNavigateBackFallback(
+      `// wx.navigateBack({ delta: 1 })\nconst s = 'wx.navigateBack({ delta: 1 })'`
+    ),
+    []
+  )
+  // 带 fail 回调通过（无论 fail 里是 switchTab 还是别的恢复逻辑）
+  assert.deepEqual(
+    navRefs.checkNavigateBackFallback(
+      `wx.navigateBack({
+        delta: 1,
+        fail: () => {
+          wx.switchTab({ url: '/pages/home/index' })
+        }
+      })`
+    ),
+    []
+  )
+  // 非对象字面量参数跳过
+  assert.deepEqual(navRefs.checkNavigateBackFallback(`wx.navigateBack(opts)`), [])
+})
+
+test('仓库内全部 TS 的 wx.navigateBack 都带无上一页兜底', () => {
+  const files = walk(path.join(ROOT, 'miniprogram')).filter(
+    (file: string) => file.endsWith('.ts') && !file.endsWith('.d.ts')
+  )
+  let total = 0
+  files.forEach((file: string) => {
+    const source = fs.readFileSync(file, 'utf8')
+    total += navRefs.countNavigateBackCalls(source)
+    const problems = navRefs.checkNavigateBackFallback(source)
+    assert.deepEqual(
+      problems,
+      [],
+      `${path.relative(ROOT, file)}: ${problems.join('; ')}`
+    )
+  })
+  // 目前仅 utils/nav.ts 的 navBack 与 pages/recipe 的删除提示用 fail 兜底
+  assert.ok(total >= 2, `wx.navigateBack 调用数量异常: ${total}`)
+})

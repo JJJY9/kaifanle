@@ -20,6 +20,7 @@ import { dishEmoji } from '../../utils/dish-emoji'
 import { MAX_LINE_QTY, MAX_ORDER_LINES, resolveExpectedTime } from '../../utils/order-rules'
 import { appendNotePreset, validateSlotLines } from '../../utils/checkout-rules'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
+import { navBack } from '../../utils/nav'
 
 const TIME_OPTIONS: Record<MealId, string[]> = {
   breakfast: ['尽快', '07:30', '08:00', '08:30'],
@@ -175,7 +176,7 @@ Page({
 
   onLoad(options: any) {
     if (!cart.getLines().length) {
-      wx.navigateBack({ delta: 1 })
+      navBack()
       return
     }
     const requestedMeal = String(options.meal || '')
@@ -699,7 +700,7 @@ Page({
     const key = e.currentTarget.dataset.key
     cart.remove(key)
     if (!cart.getLines().length) {
-      wx.navigateBack({ delta: 1 })
+      navBack()
       return
     }
     this.refreshLines()
@@ -722,7 +723,7 @@ Page({
     this.newRequestId()
     cart.changeQty(key, delta)
     if (!cart.getLines().length) {
-      wx.navigateBack({ delta: 1 })
+      navBack()
       return
     }
     this.refreshLines()
@@ -747,7 +748,7 @@ Page({
       return
     }
     cart.clearSlot(this.data.meal, this.data.scheduledDate)
-    wx.navigateBack({ delta: 1 })
+    navBack()
   },
 
   async onSubmit() {

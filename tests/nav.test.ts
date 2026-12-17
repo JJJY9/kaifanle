@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { backAfter, navTo } from '../miniprogram/utils/nav'
+import { backAfter, navBack, navTo } from '../miniprogram/utils/nav'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -24,7 +24,10 @@ test('backAfter 延迟后栈顶仍是调用页时返回上一页', async () => {
   const calls = stubPageStack(ref)
   backAfter(5)
   await wait(30)
-  assert.deepEqual(calls, [{ api: 'navigateBack', arg: { delta: 1 } }])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].api, 'navigateBack')
+  assert.equal(calls[0].arg.delta, 1)
+  assert.equal(typeof calls[0].arg.fail, 'function')
 })
 
 test('backAfter 延迟期间被别的页面覆盖时不再误退', async () => {
@@ -77,7 +80,40 @@ test('backAfter 默认延迟不应立即触发导航', async () => {
   assert.equal(calls.length, 0)
   // 等默认 500ms 定时器结束，避免测试进程悬挂
   await wait(520)
-  assert.deepEqual(calls, [{ api: 'navigateBack', arg: { delta: 1 } }])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].api, 'navigateBack')
+  assert.equal(calls[0].arg.delta, 1)
+})
+
+test('navBack 有上一页时 navigateBack 返回，失败时回首页 tab 兜底', () => {
+  const ref = {
+    pages: [{ route: 'pages/home/index' }, { route: 'pages/checkout/index' }]
+  }
+  const calls = stubPageStack(ref)
+  navBack()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].api, 'navigateBack')
+  assert.equal(calls[0].arg.delta, 1)
+  assert.equal(typeof calls[0].arg.fail, 'function')
+
+  // 返回失败（例如栈已变化）→ 退回首页 tab，而不是静默无反应
+  calls[0].arg.fail({
+    errMsg: 'navigateBack:fail cannot navigate back at first page.'
+  })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], {
+    api: 'switchTab',
+    arg: { url: '/pages/home/index' }
+  })
+})
+
+test('navBack 只有一页（分享/编译直达）时直接回首页 tab', () => {
+  const ref = { pages: [{ route: 'pages/checkout/index' }] }
+  const calls = stubPageStack(ref)
+  navBack()
+  assert.deepEqual(calls, [
+    { api: 'switchTab', arg: { url: '/pages/home/index' } }
+  ])
 })
 
 test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败给出提示', () => {
