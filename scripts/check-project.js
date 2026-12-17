@@ -1419,6 +1419,27 @@ const uiDialogLimits = require('./ui-dialog-limits')
   }
 }
 
+// 8.37 微信 API 调用参数名白名单一致性：wx.xxx({ ... }) / wx.cloud.xxx({ ... })
+//      对象字面量的键名必须是该接口已知参数或通用回调 success/fail/complete——
+//      拼错的键会被微信静默忽略（titles 写错就白弹一次 toast），编译与运行时都不
+//      报错；wx.showToast 的 icon 静态取值须为 success/error/loading/none。
+//      实参为变量、展开属性与未收录接口跳过。见 scripts/wx-api-params.js。
+const wxApiParams = require('./wx-api-params')
+{
+  let optionCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    optionCallCount += wxApiParams.countWxOptionCalls(tsSource)
+    for (const problem of wxApiParams.checkWxApiParams(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (optionCallCount === 0) {
+    warnings.push('未发现 wx.*({...}) 对象参数调用，跳过微信 API 参数名检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

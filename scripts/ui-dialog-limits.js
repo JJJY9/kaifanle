@@ -860,5 +860,7 @@ module.exports = {
   extractConstInitializers,
   extractDialogCalls,
   countDialogCalls,
-  checkDialogLimits
+  checkDialogLimits,
+  lineAt,
+  parseObjectProps
 }
