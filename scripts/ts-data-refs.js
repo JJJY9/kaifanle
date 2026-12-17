@@ -9,7 +9,10 @@
  *   模板字符串里的 ${...} 表达式按代码处理；赋值目标不算读取）；
  * - 读取的字段不在静态字段集合里时报错——常见于拼错字段名或删字段漏改 TS 读取处，
  *   this.data.xxx 静默得到 undefined 且小程序不报任何错（wxml-data 只校验模板 → TS
- *   方向，发现不了 TS 里读错字段）。
+ *   方向，发现不了 TS 里读错字段）；
+ * - 反向 checkSetDataDeclarations：this.setData({...}) 字面量键、this.setData(IDENT)
+ *   的命名对象字面量键与 this.data.X = 赋值写出的字段必须在同文件 data / properties
+ *   对象字面量里声明过（只认 this.setData，其它实例的 setData 不算）。
  */
 
 const wxmlData = require('./wxml-data')
@@ -325,6 +328,100 @@ function extractDataReads(source) {
   return reads
 }
 
+// 收集 data / properties 对象字面量的顶层键（只算声明，setData / 赋值不算）。
+function collectDeclaredDataKeys(stripped, masked) {
+  const keys = new Set()
+  let match
+  for (const field of ['data', 'properties']) {
+    const re = new RegExp(`\\b${field}\\s*:\\s*\\{`, 'g')
+    while ((match = re.exec(masked))) {
+      const openIdx = match.index + match[0].length - 1
+      const end = literalKeysAt(stripped, openIdx, keys)
+      re.lastIndex = end
+    }
+  }
+  return keys
+}
+
+// 在 masked 里定位 const/let/var NAME = { ... } 并在 stripped 里解析其顶层键。
+function collectNamedLiteralKeysIn(stripped, masked, name, target) {
+  const escaped = name.replace(/\$/g, '\\$')
+  const re = new RegExp(
+    `\\b(?:const|let|var)\\s+${escaped}[^=\\n]*=\\s*\\{`,
+    'g'
+  )
+  let match
+  while ((match = re.exec(masked))) {
+    const openIdx = match.index + match[0].length - 1
+    const end = literalKeysAt(stripped, openIdx, target)
+    re.lastIndex = end
+  }
+}
+
+// 提取 TS 里向 this.data 写入字段的位置：this.setData({...}) 字面量键、
+// this.setData(IDENT)（IDENT 为同文件命名对象字面量）、this.data.X = 赋值。
+// 只认 this.setData，不把 tabBar.setData / 其它实例的 setData 算进来。
+function extractDataWrites(source) {
+  const stripped = stripComments(source)
+  const masked = maskStrings(stripped)
+  const writes = []
+  let match
+  const setDataRe = /\bthis\s*(?:\.|\?\.)\s*setData\s*\(\s*/g
+  while ((match = setDataRe.exec(masked))) {
+    const j = match.index + match[0].length
+    if (masked[j] === '{') {
+      const target = new Set()
+      const end = literalKeysAt(stripped, j, target)
+      target.forEach(field => writes.push({ field, index: match.index }))
+      setDataRe.lastIndex = end
+      continue
+    }
+    const idMatch = /^([A-Za-z_$][\w$]*)\s*[,)]/.exec(masked.slice(j))
+    if (idMatch) {
+      const target = new Set()
+      // 先在 masked 里枚举，再回到原位置解析，这里用同一 stripped 文本解析即可
+      collectNamedLiteralKeysIn(stripped, masked, idMatch[1], target)
+      target.forEach(field => writes.push({ field, index: match.index }))
+    }
+  }
+  const assignDotRe = /this\.data\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?!=)/g
+  while ((match = assignDotRe.exec(masked))) {
+    writes.push({ field: match[1].split('.')[0], index: match.index })
+  }
+  const assignBracketRe = /this\.data\s*\[\s*(['"])(\s*)\1\s*\]\s*=(?!=)/g
+  while ((match = assignBracketRe.exec(masked))) {
+    const quoteIdx = match.index + match[0].indexOf(match[1])
+    const key = stripped.slice(quoteIdx + 1, quoteIdx + 1 + match[2].length)
+    const field = key.split('.')[0].trim()
+    if (field) {
+      writes.push({ field, index: match.index })
+    }
+  }
+  return writes
+}
+
+// 反向校验：this.setData 字面量键与 this.data.X = 赋值的字段必须在同文件
+// data / properties 对象字面量里声明过。拼错字段名（写 loadding、data 里是
+// loading）或新增字段漏写进 data 时，模板与 this.data.X 读到的始终是旧值/undefined，
+// 小程序不报任何错（正向的 checkTsDataRefs 把 setData 键当成已定义，查不出这类问题）。
+function checkSetDataDeclarations(source) {
+  const stripped = stripComments(source)
+  const masked = maskStrings(stripped)
+  const declared = collectDeclaredDataKeys(stripped, masked)
+  const problems = []
+  const seen = new Set()
+  for (const write of extractDataWrites(source)) {
+    if (declared.has(write.field) || seen.has(write.field)) {
+      continue
+    }
+    seen.add(write.field)
+    problems.push(
+      `setData / this.data 写入了未在 data / properties 中声明的字段「${write.field}」，模板读到的仍是未声明字段（拼错字段名或漏写进 data）`
+    )
+  }
+  return problems
+}
+
 // 返回问题描述数组（空数组表示通过）。
 function checkTsDataRefs(source) {
   const fields = collectDataFields(source)
@@ -357,5 +454,7 @@ module.exports = {
   maskStrings,
   collectDataFields,
   extractDataReads,
-  checkTsDataRefs
+  checkTsDataRefs,
+  extractDataWrites,
+  checkSetDataDeclarations
 }

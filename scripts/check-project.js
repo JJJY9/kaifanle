@@ -846,11 +846,16 @@ for (const problem of cloudDataRefs.findOrphanCloudFunctions(
 //      对象字面量、this.setData({...}) 字面量、this.setData(IDENT) 的命名对象字面量
 //      或 this.data.X = 赋值里定义过。拼错字段名或删字段漏改 TS 读取处不会报错，
 //      运行时静默得到 undefined（wxml-data 只校验模板 → TS 方向，管不到这里）。
+//      反向：this.setData 字面量键与 this.data.X = 赋值写出的字段必须在同文件
+//      data / properties 对象字面量里声明过（写错字段名或漏声明时模板读不到新值）。
 const tsDataRefs = require('./ts-data-refs')
 for (const file of files.filter(f => f.endsWith('.ts'))) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/')
   const source = fs.readFileSync(file, 'utf8')
   for (const problem of tsDataRefs.checkTsDataRefs(source)) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  for (const problem of tsDataRefs.checkSetDataDeclarations(source)) {
     errors.push(`${rel}: ${problem}`)
   }
 }

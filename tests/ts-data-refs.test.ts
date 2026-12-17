@@ -154,6 +154,64 @@ test('解构读取 const { a, b: c, d = 1 } = this.data 逐项校验', () => {
   assert.ok(/this\.data\.d/.test(problems[0]))
 })
 
+test('checkSetDataDeclarations 已声明字段（含路径键 / properties / 命名对象）无问题', () => {
+  const ok = `
+    const PATCH = { count: 1 }
+    Component({
+      properties: { title: { type: String, value: '' } },
+      data: {
+        form: { name: '' },
+        loading: false,
+        count: 0
+      },
+      methods: {
+        onTap() {
+          this.setData({ loading: true, 'form.name': 'x', count: (this.data.count || 0) + 1 })
+          this.setData(PATCH)
+          this.setData({ title: 'y' })
+          this.data.count = 2
+          this.data['form'] = { name: 'z' }
+        }
+      }
+    })
+  `
+  assert.deepEqual(tsDataRefs.checkSetDataDeclarations(ok), [])
+})
+
+test('checkSetDataDeclarations 写入未声明字段报错且去重，忽略其它实例 / 注释 / 字符串 / 动态键', () => {
+  const bad = `
+    Page({
+      data: { loading: false, nested: {} },
+      onShow() {
+        this.setData({ loadding: true })
+        this.setData({ loadding: false })
+        this.setData({ 'ghost.path': 1 })
+        const patch = { typoField: 1 }
+        this.setData(patch)
+        this.data.bareAssign = 3
+        this.data['bareBracket'] = 4
+      },
+      other() {
+        // this.setData({ commented: 1 })
+        const s = 'this.setData({ inString: 1 })'
+        getApp().setData({ otherInstance: 1 })
+        const tb = this.getTabBar && this.getTabBar()
+        if (tb) tb.setData({ selected: 0 })
+        this.setData({ ...{ spread: 1 }, [key]: 1 })
+        this.setData(cond ? { a: 1 } : { b: 2 })
+        return [s]
+      }
+    })
+  `
+  const problems = tsDataRefs.checkSetDataDeclarations(bad)
+  const text = problems.join('\n')
+  for (const field of ['loadding', 'ghost', 'typoField', 'bareAssign', 'bareBracket']) {
+    assert.ok(text.includes(`「${field}」`), `应报出未声明字段 ${field}：${text}`)
+  }
+  assert.equal(problems.length, 5, problems.join('\n'))
+  assert.ok(!/commented|inString|otherInstance|selected|spread/.test(text))
+})
+
 test('仓库真实页面/组件 TS 全部通过 this.data 读取校验且确有读取', () => {
   const dir = path.join(ROOT, 'miniprogram')
   const tsFiles: string[] = []
@@ -169,15 +227,24 @@ test('仓库真实页面/组件 TS 全部通过 this.data 读取校验且确有�
   }
   walk(dir)
   let reads = 0
+  let writes = 0
   for (const file of tsFiles) {
     const source = fs.readFileSync(file, 'utf8')
     reads += tsDataRefs.extractDataReads(source).length
+    writes += tsDataRefs.extractDataWrites(source).length
     const problems = tsDataRefs.checkTsDataRefs(source)
     assert.deepEqual(
       problems,
       [],
       `${path.relative(dir, file)}: ${problems.join('; ')}`
     )
+    const writeProblems = tsDataRefs.checkSetDataDeclarations(source)
+    assert.deepEqual(
+      writeProblems,
+      [],
+      `${path.relative(dir, file)}: ${writeProblems.join('; ')}`
+    )
   }
   assert.ok(reads > 500, `应有大量 this.data 读取，实际 ${reads}`)
+  assert.ok(writes > 300, `应有大量 this.setData 写入，实际 ${writes}`)
 })
