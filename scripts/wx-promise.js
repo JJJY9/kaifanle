@@ -20,8 +20,9 @@
 
 const { maskSource, lineAt, parseObjectProps } = require('./ui-dialog-limits')
 
-// 收录失败未捕获会打断用户流程的弹层接口。
-const PROMISE_APIS = ['showModal', 'showActionSheet']
+// 收录失败未捕获会打断用户流程或事后无反馈的接口：
+// 弹层失败打断确认流程，写剪贴板失败时用户以为已复制。
+const PROMISE_APIS = ['showModal', 'showActionSheet', 'setClipboardData']
 
 const PROMISE_API_SET = new Set(PROMISE_APIS)
 

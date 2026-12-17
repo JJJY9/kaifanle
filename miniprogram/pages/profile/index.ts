@@ -296,7 +296,15 @@ Page({
         wx.showToast({ title: '还没连上云环境，稍后再试', icon: 'none' })
         return
       }
-      wx.setClipboardData({ data: this.data.openid })
+      wx.setClipboardData({
+        data: this.data.openid,
+        success: () => {
+          wx.showToast({ title: 'openid 已复制', icon: 'none' })
+        },
+        fail: () => {
+          wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+        }
+      })
       return
     }
 
@@ -312,7 +320,15 @@ Page({
         wx.showToast({ title: '没有报错记录，一切正常', icon: 'none' })
         return
       }
-      wx.setClipboardData({ data: text })
+      wx.setClipboardData({
+        data: text,
+        success: () => {
+          wx.showToast({ title: '报错记录已复制', icon: 'none' })
+        },
+        fail: () => {
+          wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+        }
+      })
       return
     }
 

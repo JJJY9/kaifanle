@@ -108,6 +108,32 @@ test('注释、字符串与未收录接口不误报', () => {
   assert.deepEqual(wxPromise.extractPromiseCalls(source), [])
 })
 
+test('写剪贴板未传回调时报错，带 success/fail 回调视为已处理', () => {
+  const bad = `
+    function a() {
+      wx.setClipboardData({ data: 'x' })
+    }
+  `
+  const badProblems = wxPromise.checkWxPromiseHandling(bad)
+  assert.equal(badProblems.length, 1)
+  assert.ok(badProblems[0].includes('wx.setClipboardData'))
+  const good = `
+    function a() {
+      wx.setClipboardData({
+        data: 'x',
+        success: () => { wx.showToast({ title: '已复制', icon: 'none' }) },
+        fail: () => { wx.showToast({ title: '复制失败', icon: 'none' }) }
+      })
+    }
+    function b() {
+      wx.setClipboardData({ data: 'x' }).catch(() => {})
+    }
+  `
+  assert.deepEqual(wxPromise.checkWxPromiseHandling(good), [])
+  assert.equal(wxPromise.extractPromiseCalls(good).length, 2)
+  assert.ok(wxPromise.PROMISE_APIS.includes('setClipboardData'))
+})
+
 test('全仓库集成：miniprogram 下弹层 Promise 拒绝都已处理', () => {
   const walk = (dir: string, out: string[] = []): string[] => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

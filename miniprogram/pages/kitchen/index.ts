@@ -2317,7 +2317,15 @@ Page({
       wx.showToast({ title: '当前筛选没有订单', icon: 'none' })
       return
     }
-    wx.setClipboardData({ data: csv })
+    wx.setClipboardData({
+      data: csv,
+      success: () => {
+        wx.showToast({ title: '订单 CSV 已复制', icon: 'none' })
+      },
+      fail: () => {
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+      }
+    })
   },
 
   async onExportHistoryFile() {
@@ -2888,7 +2896,13 @@ Page({
         [
           ['餐次', '菜品', '份数', '过敏原'].join(','),
           ...rows.map(row => row.map(quote).join(','))
-        ].join('\n')
+        ].join('\n'),
+      success: () => {
+        wx.showToast({ title: '备菜 CSV 已复制', icon: 'none' })
+      },
+      fail: () => {
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+      }
     })
   },
 
@@ -2921,7 +2935,15 @@ Page({
     ]
       .filter(Boolean)
       .join('\n')
-    wx.setClipboardData({ data: text })
+    wx.setClipboardData({
+      data: text,
+      success: () => {
+        wx.showToast({ title: '采购清单已复制', icon: 'none' })
+      },
+      fail: () => {
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+      }
+    })
   },
 
   onCopyPrepMeal(e: any) {
@@ -2941,7 +2963,15 @@ Page({
     ]
       .filter(Boolean)
       .join('\n')
-    wx.setClipboardData({ data: text })
+    wx.setClipboardData({
+      data: text,
+      success: () => {
+        wx.showToast({ title: '这餐备菜已复制', icon: 'none' })
+      },
+      fail: () => {
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+      }
+    })
   },
 
   // 把今天的订单整理成一段文字，方便记账或发给家人
@@ -3007,7 +3037,15 @@ Page({
     ]
       .filter(Boolean)
       .join('\n')
-    wx.setClipboardData({ data: text })
+    wx.setClipboardData({
+      data: text,
+      success: () => {
+        wx.showToast({ title: '订单汇总已复制', icon: 'none' })
+      },
+      fail: () => {
+        wx.showToast({ title: '复制失败，再试一次', icon: 'none' })
+      }
+    })
   },
 
   onHistoryTap(e: any) {

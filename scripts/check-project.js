@@ -1524,11 +1524,11 @@ const testManifest = require('./test-manifest')
   }
 }
 
-// 8.40 弹层 Promise 未捕获拒绝一致性：wx.showModal / wx.showActionSheet 不传
-//      success/fail/complete 时返回 Promise，调用既不在带 catch 的 try 块里，
-//      也没有 .catch() / 变量 catch / fail 回调 / return 交还调用方时，弹层失败
-//      （接口异常等）会成为未处理的 Promise 拒绝，页面流程静默中断。历史多轮
-//      都修过这类问题。见 scripts/wx-promise.js。
+// 8.40 弹层 / 剪贴板 Promise 未捕获拒绝一致性：wx.showModal / wx.showActionSheet /
+//      wx.setClipboardData 不传 success/fail/complete 时返回 Promise，调用既不在带
+//      catch 的 try 块里，也没有 .catch() / 变量 catch / fail 回调 / return 交还
+//      调用方时，失败会成为未处理的 Promise 拒绝（弹层打断确认流程，复制失败时
+//      用户以为已复制）。历史多轮都修过这类问题。见 scripts/wx-promise.js。
 const wxPromise = require('./wx-promise')
 {
   let dialogCallCount = 0
