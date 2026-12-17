@@ -272,5 +272,8 @@ module.exports = {
   extractIdentifiers,
   collectScopeVars,
   collectTsDefined,
-  checkWxmlData
+  checkWxmlData,
+  blankOutLineComments,
+  parseObjectSegments,
+  addKeyFromSegment
 }

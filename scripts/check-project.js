@@ -793,6 +793,20 @@ for (const problem of cloudDataRefs.findOrphanCloudFunctions(
   errors.push(problem)
 }
 
+// 8.18 TS 数据字段读取一致性：页面/组件 TS 里读取的 this.data.X / this.data['X'] /
+//      const { a } = this.data / this.properties.X 必须在同文件的 data / properties
+//      对象字面量、this.setData({...}) 字面量、this.setData(IDENT) 的命名对象字面量
+//      或 this.data.X = 赋值里定义过。拼错字段名或删字段漏改 TS 读取处不会报错，
+//      运行时静默得到 undefined（wxml-data 只校验模板 → TS 方向，管不到这里）。
+const tsDataRefs = require('./ts-data-refs')
+for (const file of files.filter(f => f.endsWith('.ts'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  for (const problem of tsDataRefs.checkTsDataRefs(source)) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
