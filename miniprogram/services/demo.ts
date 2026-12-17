@@ -1698,22 +1698,28 @@ export async function cancelOrder(
     .slice(0, 50)
     .join('')
   order.cancelledBy = 'customer'
-  order.timeline.push({
-    status: 'cancelled',
-    title: STATUS_STEP_TEXT.cancelled,
-    time: Date.now()
-  })
-  for (const item of order.items as any[]) {
-    if (!item.stockDeducted) {
+  order.timeline = (Array.isArray(order.timeline) ? order.timeline : []).concat(
+    [
+      {
+        status: 'cancelled',
+        title: STATUS_STEP_TEXT.cancelled,
+        time: Date.now()
+      }
+    ]
+  )
+  for (const raw of Array.isArray(order.items) ? order.items : []) {
+    const item = raw as any
+    if (!item || typeof item !== 'object' || !item.stockDeducted) {
       continue
     }
+    const qty = Number(item.qty) || 0
     const dish = dishes.find(entry => entry.id === item.dishId)
     if (dish && typeof dish.stock === 'number') {
-      dish.stock = Number(dish.stock) + item.qty
+      dish.stock = Number(dish.stock) + qty
       addStockLog({
         dishId: item.dishId,
         dishName: item.name,
-        delta: Number(item.qty || 0),
+        delta: qty,
         source: 'cancel',
         orderId: order.id,
         orderNo: order.no
@@ -1771,7 +1777,9 @@ export async function sendOrderMessage(
     content: text,
     at: Date.now()
   }
-  order.messages = (order.messages || []).slice(-49).concat([message])
+  order.messages = (Array.isArray(order.messages) ? order.messages : [])
+    .slice(-49)
+    .concat([message])
   order.adminUnread = Math.max(0, Number(order.adminUnread) || 0) + 1
   saveOrders()
   return { ...message }
@@ -1799,45 +1807,56 @@ export async function updateOrderSlot(
   ) {
     throw new Error('日期不正确')
   }
-  const today = dateInputString()
-  const max = new Date()
-  max.setDate(max.getDate() + 7)
-  const maxDate = dateInputString(max)
-  if (scheduledDate < today || scheduledDate > maxDate) {
+  // 今天、截单时间与星期都按北京时间算，与云函数同一口径
+  const now = Date.now()
+  const today = chinaDateKey(now)
+  const todayStart = Date.parse(today + 'T00:00:00+08:00')
+  const scheduledStart = Date.parse(scheduledDate + 'T00:00:00+08:00')
+  if (
+    !isFinite(scheduledStart) ||
+    scheduledStart < todayStart ||
+    scheduledStart > todayStart + 7 * 24 * 60 * 60 * 1000
+  ) {
     throw new Error('只能改到今天到 7 天内')
   }
+  const beijing = new Date(now + 8 * 60 * 60 * 1000)
+  const nowMinutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes()
   const business = loadBusiness()
   const setting = (business as any)[meal]
   if (!setting || setting.open === false) {
     throw new Error('这一餐还没开火，换一餐吧')
   }
   if (scheduledDate === today) {
-    const now = new Date()
     const [hour, minute] = String(setting.deadline || '23:59')
       .split(':')
       .map(Number)
-    if (now.getHours() * 60 + now.getMinutes() > hour * 60 + minute) {
+    if (nowMinutes > hour * 60 + minute) {
       throw new Error('这一餐已经截单啦')
     }
   }
   const closedDates = Array.isArray(business.closedDates)
     ? business.closedDates
     : []
-  const weekday = new Date(scheduledDate + 'T00:00:00').getDay()
+  if (closedDates.indexOf(scheduledDate) > -1) {
+    throw new Error('这一天休息，换个日子吧')
+  }
+  const weekday = new Date(scheduledStart + 8 * 60 * 60 * 1000).getUTCDay()
   const weeklyClosed = Array.isArray(business.weeklyClosed)
     ? business.weeklyClosed
     : []
-  if (
-    closedDates.indexOf(scheduledDate) > -1 ||
-    weeklyClosed.indexOf(weekday) > -1
-  ) {
-    throw new Error('这一天休息，换个日子吧')
+  if (weeklyClosed.indexOf(weekday) > -1) {
+    throw new Error('这一天固定休息，换个日子吧')
   }
   const menu = loadMenus()[`${scheduledDate}_${meal}`]
   if (menu && menu.open === false) {
     throw new Error('这一餐还没排菜单')
   }
-  for (const item of order.items) {
+  const menuDishIds =
+    menu && Array.isArray(menu.dishIds) ? menu.dishIds : null
+  for (const item of Array.isArray(order.items) ? order.items : []) {
+    if (!item || typeof item !== 'object') {
+      throw new Error('订单数据不正确')
+    }
     const dish = dishes.find(entry => entry.id === item.dishId)
     if (!dish || dish.status === 'off') {
       throw new Error(`${item.name} 已经下架了`)
@@ -1849,7 +1868,7 @@ export async function updateOrderSlot(
     if (!Array.isArray(dish.meals) || dish.meals.indexOf(meal) === -1) {
       throw new Error(`${item.name} 这一餐不供应`)
     }
-    if (menu && menu.dishIds && menu.dishIds.indexOf(item.dishId) === -1) {
+    if (menuDishIds && menuDishIds.indexOf(item.dishId) === -1) {
       throw new Error(`${item.name} 不在这一餐的菜单里`)
     }
   }
@@ -1861,8 +1880,6 @@ export async function updateOrderSlot(
       String(order.expectedTime || '')
     )
     if (match) {
-      const now = new Date()
-      const nowMinutes = now.getHours() * 60 + now.getMinutes()
       const expectedMinutes = Number(match[1]) * 60 + Number(match[2])
       if (nowMinutes >= expectedMinutes) {
         resetExpectedTime = true
@@ -1890,11 +1907,12 @@ export async function urgeOrder(id: string): Promise<Order | null> {
     throw new Error('这一单不用催啦')
   }
   const now = Date.now()
-  if (order.urgedAt && now - order.urgedAt < 5 * 60 * 1000) {
+  const lastUrge = Number(order.urgedAt || 0)
+  if (lastUrge > 0 && now - lastUrge < 5 * 60 * 1000) {
     throw new Error('刚催过啦，掌勺人正在忙')
   }
   order.urgedAt = now
-  order.urgeCount = Number(order.urgeCount || 0) + 1
+  order.urgeCount = (Number(order.urgeCount) || 0) + 1
   saveOrders()
   return { ...order }
 }
@@ -2045,17 +2063,19 @@ export async function updateOrderStatus(
     }
   ])
   if (status === 'cancelled' && cancellableBefore) {
-    for (const item of order.items as any[]) {
-      if (!item.stockDeducted) {
+    for (const raw of Array.isArray(order.items) ? order.items : []) {
+      const item = raw as any
+      if (!item || typeof item !== 'object' || !item.stockDeducted) {
         continue
       }
+      const qty = Number(item.qty) || 0
       const dish = dishes.find(entry => entry.id === item.dishId)
       if (dish && typeof dish.stock === 'number') {
-        dish.stock = Number(dish.stock) + Number(item.qty || 0)
+        dish.stock = Number(dish.stock) + qty
         addStockLog({
           dishId: item.dishId,
           dishName: item.name,
-          delta: Number(item.qty || 0),
+          delta: qty,
           source: 'cancel',
           orderId: order.id,
           orderNo: order.no
