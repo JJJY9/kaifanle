@@ -30,7 +30,6 @@ import type {
   WishStatus
 } from './types'
 import { STATUS_STEP_TEXT } from '../utils/constants'
-import { dateInputString } from '../utils/format'
 import { normalizeCategoryName, sanitizeDeadline } from '../utils/admin-config'
 import {
   isValidCalendarDateKey,
@@ -367,7 +366,7 @@ function refreshDaySeedWishes(): void {
   if (!seed2) {
     return
   }
-  const tomorrow = dateInputString(new Date(Date.now() + 24 * 60 * 60 * 1000))
+  const tomorrow = chinaDateKey(Date.now() + 24 * 60 * 60 * 1000)
   if (
     seed2.status === 'planned' &&
     seed2.content === '想喝奶茶' &&
@@ -402,9 +401,7 @@ function loadWishes(): Wish[] {
         const seed2 = wishCache.find(
           wish => wish && wish.id === 'wish-seed-2'
         )
-        const tomorrow = dateInputString(
-          new Date(Date.now() + 24 * 60 * 60 * 1000)
-        )
+        const tomorrow = chinaDateKey(Date.now() + 24 * 60 * 60 * 1000)
         if (!seed2) {
           wishCache.push({
             id: 'wish-seed-2',
@@ -445,7 +442,7 @@ function loadWishes(): Wish[] {
       id: 'wish-seed-2',
       content: '想喝奶茶',
       status: 'planned',
-      plannedDate: dateInputString(new Date(Date.now() + 24 * 60 * 60 * 1000)),
+      plannedDate: chinaDateKey(Date.now() + 24 * 60 * 60 * 1000),
       reply: '安排上了',
       createdAt: Date.now() - 30 * 60 * 1000,
       updatedAt: Date.now() - 30 * 60 * 1000
@@ -747,12 +744,11 @@ function saveMenus(): void {
 
 function seedOrders(): Order[] {
   const now = Date.now()
-  const dayStart = new Date()
-  dayStart.setHours(0, 0, 0, 0)
-  // 凌晨打开时 20 分钟前可能还是昨天，示例进行中订单要落在今天
-  const t1 = Math.max(now - 20 * 60 * 1000, dayStart.getTime() + 60 * 1000)
-  const t2 = Math.max(now - 3 * 60 * 60 * 1000, dayStart.getTime() + 60 * 1000)
-  const t4 = Math.max(now - 4 * 60 * 60 * 1000, dayStart.getTime() + 60 * 1000)
+  const todayStart = chinaDayStart(now)
+  // 凌晨打开时 20 分钟前可能还是昨天，示例进行中订单要落在今天（北京时间）
+  const t1 = Math.max(now - 20 * 60 * 1000, todayStart + 60 * 1000)
+  const t2 = Math.max(now - 3 * 60 * 60 * 1000, todayStart + 60 * 1000)
+  const t4 = Math.max(now - 4 * 60 * 60 * 1000, todayStart + 60 * 1000)
   return [
     {
       id: 'seed-1',
@@ -845,16 +841,16 @@ function seedOrders(): Order[] {
       expectedTime: '12:00',
       mode: '在家吃',
       note: '明天的午饭',
-      scheduledDate: dateInputString(new Date(now + 24 * 60 * 60 * 1000)),
+      scheduledDate: chinaDateKey(now + 24 * 60 * 60 * 1000),
       status: 'pending',
       timeline: [
         {
           status: 'pending',
           title: '已下单',
-          time: Math.max(now - 10 * 60 * 1000, dayStart.getTime() + 60 * 1000)
+          time: Math.max(now - 10 * 60 * 1000, todayStart + 60 * 1000)
         }
       ],
-      createdAt: Math.max(now - 10 * 60 * 1000, dayStart.getTime() + 60 * 1000)
+      createdAt: Math.max(now - 10 * 60 * 1000, todayStart + 60 * 1000)
     },
     {
       id: 'seed-4',
@@ -896,11 +892,11 @@ function refreshDaySeedOrders(): void {
   if (!orderCache) {
     return
   }
-  const today = dateInputString()
+  const today = chinaDateKey(Date.now())
   const staleSeed = orderCache.some(
     order =>
       /^seed-/.test(order.id) &&
-      dateInputString(new Date(order.createdAt)) !== today
+      chinaOrderDate(order) !== today
   )
   if (!staleSeed) {
     return
@@ -929,7 +925,7 @@ function loadOrders(): Order[] {
         )
         // 种子订单是当天的演示数据；隔天打开时换一批新的，避免排队提示等
         // 依赖“今天”的界面在旧数据上表现异常
-        const today = dateInputString()
+        const today = chinaDateKey(Date.now())
         const seed1 = list.find(order => order.id === 'seed-1')
         const seedBroken = Boolean(
           seed1 &&
@@ -950,7 +946,7 @@ function loadOrders(): Order[] {
           list.some(
             order =>
               /^seed-/.test(order.id) &&
-              dateInputString(new Date(order.createdAt)) !== today
+              chinaOrderDate(order) !== today
           )
         orderCache = staleSeed
           ? list
@@ -2762,13 +2758,15 @@ function statRated(order: any): boolean {
 export async function getStats(): Promise<StoreStats> {
   await delay(60)
   const orders = loadOrders()
-  // 与云函数一致：按用餐日期（scheduledDate，老订单回退下单日期）归当日
-  const todayKey = dateInputString()
-  const today = orders.filter(
-    order =>
-      (order.scheduledDate ||
-        dateInputString(new Date(order.createdAt))) === todayKey
-  )
+  // 与云函数一致：按北京时间用餐日期（scheduledDate，老订单回退下单日期）归当日
+  const todayKey = chinaDateKey(Date.now())
+  const today = orders.filter(order => {
+    const scheduled =
+      typeof order.scheduledDate === 'string' && order.scheduledDate
+        ? order.scheduledDate
+        : ''
+    return (scheduled || chinaOrderDate(order)) === todayKey
+  })
   const active = today.filter(order => order.status !== 'cancelled')
   const revenue = active.reduce(
     (sum, order) => sum + Number(order.amount || 0),
@@ -3025,9 +3023,10 @@ export async function getKitchenReport(
 ): Promise<KitchenReport> {
   await delay(80)
   const days = Number(rangeDays) === 7 ? 7 : 30
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const start = today.getTime() - (days - 1) * 24 * 60 * 60 * 1000
+  // 区间、本月、上月同期全部按北京时间自然日计算（与云函数 getKitchenReport 同口径）
+  const now = Date.now()
+  const todayStart = chinaDayStart(now)
+  const start = todayStart - (days - 1) * 24 * 60 * 60 * 1000
   const orders = loadOrders().filter(
     order => Number(order.createdAt) >= start
   )
@@ -3036,11 +3035,7 @@ export async function getKitchenReport(
     (sum, order) => sum + Number(order.amount || 0),
     0
   )
-  const monthStart = new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    1
-  ).getTime()
+  const monthStart = chinaStartOfMonth(now)
   const monthRevenue = loadOrders()
     .filter(
       order =>
@@ -3048,22 +3043,18 @@ export async function getKitchenReport(
         order.status !== 'cancelled'
     )
     .reduce((sum, order) => sum + Number(order.amount || 0), 0)
+  const china = new Date(now + 8 * 60 * 60 * 1000)
+  const chinaYear = china.getUTCFullYear()
+  const chinaMonth = china.getUTCMonth()
   const previousMonthDays = new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    0
-  ).getDate()
-  const previousSameDay = Math.min(today.getDate(), previousMonthDays)
-  const previousMonthStart = new Date(
-    today.getFullYear(),
-    today.getMonth() - 1,
-    1
-  ).getTime()
-  const previousMonthEnd = new Date(
-    today.getFullYear(),
-    today.getMonth() - 1,
-    previousSameDay + 1
-  ).getTime()
+    Date.UTC(chinaYear, chinaMonth, 0)
+  ).getUTCDate()
+  const previousSameDay = Math.min(china.getUTCDate(), previousMonthDays)
+  const previousMonthStart =
+    Date.UTC(chinaYear, chinaMonth - 1, 1) - 8 * 60 * 60 * 1000
+  const previousMonthEnd =
+    Date.UTC(chinaYear, chinaMonth - 1, previousSameDay + 1) -
+    8 * 60 * 60 * 1000
   const previousActive = loadOrders().filter(
     order =>
       Number(order.createdAt) >= previousMonthStart &&
@@ -3077,20 +3068,16 @@ export async function getKitchenReport(
         .toFixed(2)
     ),
     orders: previousActive.length,
-    startDate: dateInputString(new Date(previousMonthStart)),
-    endDate: dateInputString(
-      new Date(previousMonthEnd - 24 * 60 * 60 * 1000)
-    )
+    startDate: chinaDateKey(previousMonthStart),
+    endDate: chinaDateKey(previousMonthEnd - 24 * 60 * 60 * 1000)
   }
   const dailyMap: Record<string, any> = {}
   for (let i = 0; i < days; i++) {
-    const date = dateInputString(
-      new Date(start + i * 24 * 60 * 60 * 1000)
-    )
+    const date = chinaDateKey(start + i * 24 * 60 * 60 * 1000)
     dailyMap[date] = { date, amount: 0, count: 0 }
   }
   active.forEach(order => {
-    const key = dateInputString(new Date(order.createdAt))
+    const key = chinaOrderDate(order)
     if (dailyMap[key]) {
       dailyMap[key].amount += Number(order.amount || 0)
       dailyMap[key].count += 1
@@ -3283,8 +3270,8 @@ export async function getKitchenReport(
   const topRatedDishes = buildTopRatedDishes(active)
   return {
     days,
-    startDate: dateInputString(new Date(start)),
-    endDate: dateInputString(today),
+    startDate: chinaDateKey(start),
+    endDate: chinaDateKey(todayStart),
     totalOrders: active.length,
     cancelled: orders.length - active.length,
     completed: active.filter(order => order.status === 'completed').length,
@@ -3320,14 +3307,15 @@ export async function getMyStats(): Promise<MyStats> {
   await delay(60)
   const orders = loadOrders()
   const valid = orders.filter(order => order.status !== 'cancelled')
-  const now = new Date()
-  const todayKey = dateInputString()
+  // 与云函数 getMyStats 同口径：今天、本周一都按北京时间算
+  const now = Date.now()
+  const todayKey = chinaDateKey(now)
   const monthPrefix = todayKey.slice(0, 7)
   // 与干饭足迹同口径：按用餐日期归月
   const effectiveDate = (order: any) =>
     typeof order.scheduledDate === 'string' && order.scheduledDate
       ? order.scheduledDate
-      : dateInputString(new Date(order.createdAt))
+      : chinaOrderDate(order)
   const monthly = valid.filter(order => {
     const date = effectiveDate(order)
     return date.slice(0, 7) === monthPrefix && date <= todayKey
@@ -3342,13 +3330,7 @@ export async function getMyStats(): Promise<MyStats> {
   const favorite =
     Object.keys(dishCount).sort((a, b) => dishCount[b] - dishCount[a])[0] ||
     '还没点过'
-  const weekStart = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  )
-  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
-  const weekStartKey = dateInputString(weekStart)
+  const weekStartKey = chinaDateKey(chinaStartOfWeek(now))
   // 本周小结按用餐日期归周：周日晚上订的周一早餐也算本周
   const weekly = valid.filter(order => {
     if (order.status !== 'completed') {
@@ -3773,6 +3755,25 @@ function chinaDayStart(ts: number): number {
   const DAY = 24 * 60 * 60 * 1000
   const shifted = ts + 8 * 60 * 60 * 1000
   return shifted - (shifted % DAY) - 8 * 60 * 60 * 1000
+}
+
+// 北京时间当月 1 日 0 点（与云函数 chinaStartOfMonth 同口径）
+function chinaStartOfMonth(ts: number): number {
+  const d = new Date(ts + 8 * 60 * 60 * 1000)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 8 * 60 * 60 * 1000
+}
+
+// 北京时间本周一 0 点（与云函数 chinaStartOfWeek 同口径）
+function chinaStartOfWeek(ts: number): number {
+  const d = new Date(ts + 8 * 60 * 60 * 1000)
+  const offset = (d.getUTCDay() + 6) % 7
+  return chinaDayStart(ts) - offset * 24 * 60 * 60 * 1000
+}
+
+// 订单按北京时间归日：缺省用下单时间；坏/缺失时间按当前时间，与云函数 chinaDateString 的 ts || Date.now() 一致
+function chinaOrderDate(order: any): string {
+  const raw = Number(order && order.createdAt)
+  return chinaDateKey(isFinite(raw) && raw !== 0 ? raw : Date.now())
 }
 
 function normalizeSpecialDate(value: any): string {

@@ -18,7 +18,13 @@ const storage: Record<string, any> = {}
   }
 }
 
-import { dateInputString } from '../miniprogram/utils/format'
+// 演示模式统计按北京时间（UTC+8）自然日归日，夹具日期也按北京时区生成
+function chinaKey(ts: number = Date.now()): string {
+  const d = new Date(ts + 8 * 60 * 60 * 1000)
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${month}-${day}`
+}
 
 function freshDemo(): any {
   // 重新走一遍模块初始化，避免订单缓存沿用上一次结果
@@ -108,7 +114,7 @@ test('demo getStats 容错畸形订单条目且只统计数字评分', async () 
       meal: 'lunch',
       status: 'completed',
       rating: '3',
-      scheduledDate: dateInputString(),
+      scheduledDate: chinaKey(),
       timeline: [],
       createdAt: Date.now()
     }
@@ -136,7 +142,7 @@ test('demo getMyStats 容错畸形订单条目与非字符串 scheduledDate', as
       amount: '10',
       meal: 'lunch',
       status: 'completed',
-      scheduledDate: dateInputString(),
+      scheduledDate: chinaKey(),
       timeline: [],
       createdAt: Date.now()
     },
@@ -187,7 +193,7 @@ test('demo getDishSales 校验菜名、按字符串份数累计并覆盖近 30 �
       amount: 24,
       meal: 'lunch',
       status: 'completed',
-      scheduledDate: dateInputString(),
+      scheduledDate: chinaKey(),
       timeline: [],
       createdAt: earlyTs
     },
@@ -198,7 +204,7 @@ test('demo getDishSales 校验菜名、按字符串份数累计并覆盖近 30 �
       amount: 9,
       meal: 'lunch',
       status: 'completed',
-      scheduledDate: dateInputString(),
+      scheduledDate: chinaKey(),
       timeline: [],
       createdAt: Date.now()
     }
@@ -223,7 +229,7 @@ test('demo getDishStats 跳过 null 条目并按坏数量安全计份', async ()
       meal: 'lunch',
       status: 'completed',
       rating: 3,
-      scheduledDate: dateInputString(),
+      scheduledDate: chinaKey(),
       timeline: [],
       createdAt: Date.now()
     }
@@ -253,7 +259,7 @@ test('demo getOrdersInRange 真实日历校验与最多一年限制对齐云函�
     tooLong = e
   }
   assert.ok(tooLong && /最多一年/.test(String(tooLong.message)))
-  const today = dateInputString()
+  const today = chinaKey()
   const list = await freshDemo().getOrdersInRange(today, today)
   assert.ok(Array.isArray(list))
 })

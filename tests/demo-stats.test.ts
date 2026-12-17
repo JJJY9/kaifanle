@@ -19,7 +19,15 @@ const storage: Record<string, any> = {}
 }
 
 import { getStats } from '../miniprogram/services/demo'
-import { dateInputString } from '../miniprogram/utils/format'
+
+// 演示模式统计按北京时间（UTC+8）自然日归日，夹具日期也按北京时区生成，
+// 不随测试进程本地时区（如 UTC CI）漂移
+function chinaKey(ts: number = Date.now()): string {
+  const d = new Date(ts + 8 * 60 * 60 * 1000)
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${month}-${day}`
+}
 
 test('demo getStats 按用餐日期统计今日，明天预订不计入今日营收', async () => {
   const stats = await getStats()
@@ -31,7 +39,7 @@ test('demo getStats 按用餐日期统计今日，明天预订不计入今日营
 })
 
 test('demo getStats 今天到期的预订单（昨天下的单）计入今日', async () => {
-  const today = dateInputString()
+  const today = chinaKey()
   const raw = JSON.parse(storage['kfl_orders_v1'])
   const now = Date.now()
   raw.push({
@@ -58,15 +66,14 @@ test('demo getStats 今天到期的预订单（昨天下的单）计入今日', 
 })
 
 test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计入、未来预订单与已取消单不计', async () => {
-  const now = new Date()
-  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
-  const weekStartKey = dateInputString(weekStart)
-  const todayKey = dateInputString(now)
-  const tomorrowKey = dateInputString(
-    new Date(now.getTime() + 24 * 60 * 60 * 1000)
-  )
-  const sundayNight = weekStart.getTime() - 60 * 60 * 1000
+  const nowMs = Date.now()
+  const shifted = new Date(nowMs + 8 * 60 * 60 * 1000)
+  const offset = (shifted.getUTCDay() + 6) % 7
+  const todayKey = chinaKey(nowMs)
+  const tomorrowKey = chinaKey(nowMs + 24 * 60 * 60 * 1000)
+  const weekStartKey = chinaKey(nowMs - offset * 24 * 60 * 60 * 1000)
+  const sundayNight =
+    Date.parse(weekStartKey + 'T00:00:00+08:00') - 60 * 60 * 1000
   storage['kfl_orders_v1'] = JSON.stringify([
     // 保留符合当天特征的种子占位，避免 loadOrders 触发隔天重建把夹具冲掉；
     // 这些占位单都是待接单、排到明天的，不参与本周已完成统计
@@ -82,9 +89,9 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       customerUnread: 2,
       urgedAt: 0,
       urgeCount: 0,
-      messages: [{ id: 'm1', role: 'customer', content: '辛苦啦', at: now.getTime() }],
+      messages: [{ id: 'm1', role: 'customer', content: '辛苦啦', at: nowMs }],
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     },
     {
       id: 'seed-3',
@@ -95,7 +102,7 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       status: 'pending',
       scheduledDate: tomorrowKey,
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     },
     {
       id: 'seed-4',
@@ -106,7 +113,7 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       status: 'pending',
       scheduledDate: tomorrowKey,
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     },
     {
       id: 'week-sun-preorder',
@@ -128,7 +135,7 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       status: 'completed',
       scheduledDate: todayKey,
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     },
     {
       id: 'week-future',
@@ -139,7 +146,7 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       status: 'completed',
       scheduledDate: tomorrowKey,
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     },
     {
       id: 'week-cancelled',
@@ -150,7 +157,7 @@ test('demo getMyStats 本周按用餐日期归周：周日晚订的周一单计�
       status: 'cancelled',
       scheduledDate: todayKey,
       timeline: [],
-      createdAt: now.getTime()
+      createdAt: nowMs
     }
   ])
   delete require.cache[require.resolve('../miniprogram/services/demo')]
