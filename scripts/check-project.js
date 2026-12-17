@@ -1194,6 +1194,42 @@ const lifecycleCleanup = require('./lifecycle-cleanup')
   }
 }
 
+// 8.32 前后端共享枚举与订单状态机口径一致性：客户端 constants.ts / types.ts
+//      与云函数 api/index.js 各自维护一份订单状态、餐次、菜品状态、许愿状态、
+//      评价标签等枚举，改一处漏改另一处两边都不会报错——时间线文案对不上、
+//      客户端给出的下一步状态被云函数状态机拒绝、餐次/标签被静默忽略。
+//      校验：STATUS_STEP_TEXT=STEP_TITLES、NEXT_STATUS⊆ALLOWED_TRANSITIONS（起点集合一致）、
+//      OrderStatus=云端状态机全部状态、MEALS/MealId=云函数 MEALS=MEAL_KEYS、
+//      Dish.status=DISH_STATUS、WishStatus=WISH_STATUS、RATING_TAGS=云函数 RATING_TAGS。
+const sharedEnums = require('./shared-enums')
+{
+  const constantsPath = path.join(ROOT, 'utils', 'constants.ts')
+  const typesPath = path.join(ROOT, 'services', 'types.ts')
+  const cloudIndex = path.join(PROJECT_ROOT, 'cloudfunctions', 'api', 'index.js')
+  const orderDetailPath = path.join(ROOT, 'pages', 'order-detail', 'index.ts')
+  if (
+    fs.existsSync(constantsPath) &&
+    fs.existsSync(typesPath) &&
+    fs.existsSync(cloudIndex)
+  ) {
+    const parsedProblems = sharedEnums.checkSharedEnums({
+      constantsSource: fs.readFileSync(constantsPath, 'utf8'),
+      typesSource: fs.readFileSync(typesPath, 'utf8'),
+      cloudSource: fs.readFileSync(cloudIndex, 'utf8'),
+      orderDetailSource: fs.existsSync(orderDetailPath)
+        ? fs.readFileSync(orderDetailPath, 'utf8')
+        : ''
+    })
+    for (const problem of parsedProblems) {
+      errors.push(`${problem}`)
+    }
+  } else {
+    warnings.push(
+      '缺少 constants.ts / types.ts / cloudfunctions/api/index.js，跳过共享枚举一致性检查'
+    )
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
