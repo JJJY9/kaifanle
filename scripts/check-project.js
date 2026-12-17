@@ -1280,6 +1280,61 @@ const selectorRefs = require('./selector-refs')
   }
 }
 
+// 8.34 云函数清单与配置一致性：每个云函数目录的 package.json 可解析、入口文件
+//      （main，默认 index.js）存在且导出 exports.main；所有 .js 必须语法合法
+//      （tsconfig 不含云端 JS）；相对 require 目标存在、第三方包已在 dependencies
+//      声明；config.json 的 permissions.openapi 条目格式合法且覆盖源码里所有
+//      cloud.openapi.X.Y(...) 调用（未声明部署后报权限错误），声明未用的给提示；
+//      timer 触发器 cron 必须 7 段、name 非空不重复，timeout 为正整数秒。
+const cloudManifest = require('./cloud-manifest')
+{
+  const cloudRoot = path.join(path.dirname(ROOT), 'cloudfunctions')
+  let cloudCount = 0
+  let requireCount = 0
+  if (fs.existsSync(cloudRoot)) {
+    for (const entry of fs.readdirSync(cloudRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === 'node_modules') {
+        continue
+      }
+      const dir = path.join(cloudRoot, entry.name)
+      const sourceFiles = {}
+      const stack = [dir]
+      while (stack.length) {
+        const cur = stack.pop()
+        for (const item of fs.readdirSync(cur, { withFileTypes: true })) {
+          if (item.name === 'node_modules') {
+            continue
+          }
+          const full = path.join(cur, item.name)
+          if (item.isDirectory()) {
+            stack.push(full)
+            continue
+          }
+          if (!/\.(js|cjs|json)$/.test(item.name)) {
+            continue
+          }
+          const rel = path.relative(dir, full).replace(/\\/g, '/')
+          sourceFiles[rel] = fs.readFileSync(full, 'utf8')
+        }
+      }
+      cloudCount++
+      const result = cloudManifest.checkCloudFunction(entry.name, sourceFiles)
+      for (const problem of result.problems) {
+        errors.push(`cloudfunctions/${entry.name}: ${problem}`)
+      }
+      for (const warning of result.warnings) {
+        warnings.push(`cloudfunctions/${entry.name}: ${warning}`)
+      }
+      requireCount += result.stats.requires
+    }
+  }
+  if (cloudCount === 0) {
+    warnings.push('未找到云函数目录，跳过云函数清单一致性检查')
+  } else if (requireCount === 0) {
+    warnings.push('云函数源码里未发现 require 调用，跳过云函数清单一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
