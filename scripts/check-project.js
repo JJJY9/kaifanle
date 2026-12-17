@@ -1545,6 +1545,28 @@ const wxPromise = require('./wx-promise')
   }
 }
 
+// 8.41 showToast / hideLoading 调用顺序一致性：showToast 与 showLoading 共用同一
+//      原生提示层，showToast 之后调用 wx.hideLoading 会把刚弹出的提示一并关掉。
+//      校验两类写法：同一代码块内 showToast 早于 hideLoading；try 块（同函数
+//      作用域的同步 toast）里有 showToast 而 finally 里有 hideLoading。见 scripts/wx-toast-loading.js。
+const wxToastLoading = require('./wx-toast-loading')
+{
+  let toastCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    if (/\bshowToast\b/.test(tsSource)) {
+      toastCallCount++
+    }
+    for (const problem of wxToastLoading.checkToastLoadingOrder(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (toastCallCount === 0) {
+    warnings.push('未发现 wx.showToast 调用，跳过 toast/hideLoading 顺序检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

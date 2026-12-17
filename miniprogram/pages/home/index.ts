@@ -1107,6 +1107,7 @@ Page({
     }
     this._repeating = true
     wx.showLoading({ title: '加回购物车', mask: true })
+    let toastTitle = ''
     try {
       const today = dateInputString()
       const maxDate = this.data.maxDate || today
@@ -1126,29 +1127,30 @@ Page({
           : null
       const result = addOrderToCart(order, targetDate, dishes, menuDishIds)
       if (!result.added) {
-        wx.showToast({ title: '这些菜暂时都不供应了', icon: 'none' })
-        return
-      }
-      this.setData(
-        {
-          selectedMeal: order.meal,
-          selectedDate: targetDate,
-          menuDateLabel: menuDateText(targetDate, this.data.todayDate || today)
-        },
-        () => {
-          this.updateCartBadge()
-          this.loadMenu()
-        }
-      )
-      wx.showToast({
-        title: result.skipped
+        toastTitle = '这些菜暂时都不供应了'
+      } else {
+        this.setData(
+          {
+            selectedMeal: order.meal,
+            selectedDate: targetDate,
+            menuDateLabel: menuDateText(targetDate, this.data.todayDate || today)
+          },
+          () => {
+            this.updateCartBadge()
+            this.loadMenu()
+          }
+        )
+        toastTitle = result.skipped
           ? `已加购，${result.skipped} 道暂时没供应`
-          : '已放回购物车',
-        icon: 'none'
-      })
+          : '已放回购物车'
+      }
     } finally {
       wx.hideLoading()
       this._repeating = false
+    }
+    // hideLoading 会连带关掉同一提示层上的 toast，必须等 loading 关完再弹
+    if (toastTitle) {
+      wx.showToast({ title: toastTitle, icon: 'none' })
     }
   },
 
