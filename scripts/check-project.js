@@ -1524,6 +1524,27 @@ const testManifest = require('./test-manifest')
   }
 }
 
+// 8.40 弹层 Promise 未捕获拒绝一致性：wx.showModal / wx.showActionSheet 不传
+//      success/fail/complete 时返回 Promise，调用既不在带 catch 的 try 块里，
+//      也没有 .catch() / 变量 catch / fail 回调 / return 交还调用方时，弹层失败
+//      （接口异常等）会成为未处理的 Promise 拒绝，页面流程静默中断。历史多轮
+//      都修过这类问题。见 scripts/wx-promise.js。
+const wxPromise = require('./wx-promise')
+{
+  let dialogCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    dialogCallCount += wxPromise.extractPromiseCalls(tsSource).length
+    for (const problem of wxPromise.checkWxPromiseHandling(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (dialogCallCount === 0) {
+    warnings.push('未发现 wx.showModal / wx.showActionSheet 调用，跳过弹层 Promise 拒绝检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

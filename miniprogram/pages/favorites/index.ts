@@ -406,13 +406,18 @@ Page({
     if (!this.data.count) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '清空全部收藏？',
-      content: '清空后可以重新收藏喜欢的菜。',
-      confirmText: '清空',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    let res: any = null
+    try {
+      res = await wx.showModal({
+        title: '清空全部收藏？',
+        content: '清空后可以重新收藏喜欢的菜。',
+        confirmText: '清空',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     favorites.clear()

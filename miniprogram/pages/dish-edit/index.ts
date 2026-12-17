@@ -570,13 +570,18 @@ Page({
       wx.showToast({ title: '图片上传中，稍等一下', icon: 'none' })
       return
     }
-    const res: any = await wx.showModal({
-      title: '删除这道菜？',
-      content: '删除后菜单里不再显示，历史订单不受影响。',
-      confirmText: '删除',
-      cancelText: '再想想'
-    })
-    if (!res.confirm) {
+    let res: any = null
+    try {
+      res = await wx.showModal({
+        title: '删除这道菜？',
+        content: '删除后菜单里不再显示，历史订单不受影响。',
+        confirmText: '删除',
+        cancelText: '再想想'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     this.setData({ deleting: true })

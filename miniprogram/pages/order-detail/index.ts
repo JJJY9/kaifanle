@@ -748,14 +748,19 @@ Page({
     }
     this._noteEditing = true
     try {
-      const res: any = await wx.showModal({
-        title: '整单备注',
-        editable: true,
-        content: order.note || '',
-        placeholderText: '比如：少放辣、晚点送',
-        confirmText: '保存',
-        cancelText: '算了'
-      })
+      let res: any = null
+      try {
+        res = await wx.showModal({
+          title: '整单备注',
+          editable: true,
+          content: order.note || '',
+          placeholderText: '比如：少放辣、晚点送',
+          confirmText: '保存',
+          cancelText: '算了'
+        })
+      } catch (e) {
+        return
+      }
       if (!res || !res.confirm) {
         return
       }
@@ -1148,14 +1153,19 @@ Page({
     }
     this._cancelling = true
     try {
-      const res: any = await wx.showModal({
-        title: '取消这一单？',
-        editable: true,
-        content: '',
-        placeholderText: '为什么取消？选填，掌勺人能看到',
-        confirmText: '取消订单',
-        cancelText: '再想想'
-      })
+      let res: any = null
+      try {
+        res = await wx.showModal({
+          title: '取消这一单？',
+          editable: true,
+          content: '',
+          placeholderText: '为什么取消？选填，掌勺人能看到',
+          confirmText: '取消订单',
+          cancelText: '再想想'
+        })
+      } catch (e) {
+        return
+      }
       if (!res || !res.confirm) {
         return
       }

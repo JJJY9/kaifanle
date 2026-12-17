@@ -621,14 +621,19 @@ Page({
   },
 
   async onAddNotePreset() {
-    const res: any = await wx.showModal({
-      title: '自定义快捷短语',
-      editable: true,
-      placeholderText: '例如：少油少盐',
-      confirmText: '保存',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    let res: any = null
+    try {
+      res = await wx.showModal({
+        title: '自定义快捷短语',
+        editable: true,
+        placeholderText: '例如：少油少盐',
+        confirmText: '保存',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     const phrase = String(res.content || '')
@@ -662,13 +667,18 @@ Page({
     if (custom.indexOf(phrase) === -1) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '删除这条短语？',
-      content: phrase,
-      confirmText: '删除',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    let res: any = null
+    try {
+      res = await wx.showModal({
+        title: '删除这条短语？',
+        content: phrase,
+        confirmText: '删除',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     writeCustomNotePresets(custom.filter(item => item !== phrase))
@@ -722,13 +732,18 @@ Page({
     if (this.data.submitting) {
       return
     }
-    const res: any = await wx.showModal({
-      title: '清空这一餐？',
-      content: '这一餐已选的菜品都会被移除，其他餐次不受影响。',
-      confirmText: '清空',
-      cancelText: '算了'
-    })
-    if (!res.confirm) {
+    let res: any = null
+    try {
+      res = await wx.showModal({
+        title: '清空这一餐？',
+        content: '这一餐已选的菜品都会被移除，其他餐次不受影响。',
+        confirmText: '清空',
+        cancelText: '算了'
+      })
+    } catch (e) {
+      return
+    }
+    if (!res || !res.confirm) {
       return
     }
     cart.clearSlot(this.data.meal, this.data.scheduledDate)
@@ -775,13 +790,18 @@ Page({
       .map((line: any) => line.dislikeText)
       .filter(Boolean)
     if (dislikeWarnings.length) {
-      const res: any = await wx.showModal({
-        title: '注意忌口',
-        content: `${dislikeWarnings[0]}，仍要下单吗？`,
-        confirmText: '继续下单',
-        cancelText: '再看看'
-      })
-      if (!res.confirm) {
+      let res: any = null
+      try {
+        res = await wx.showModal({
+          title: '注意忌口',
+          content: `${dislikeWarnings[0]}，仍要下单吗？`,
+          confirmText: '继续下单',
+          cancelText: '再看看'
+        })
+      } catch (e) {
+        return
+      }
+      if (!res || !res.confirm) {
         return
       }
     }

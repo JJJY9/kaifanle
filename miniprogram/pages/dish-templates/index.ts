@@ -357,7 +357,7 @@ Page({
       lastErrorText: lastError
     })
     if (failed.length) {
-      wx.showModal({
+      const modal: any = wx.showModal({
         title: `已添加 ${done} 道`,
         content: `有 ${failed.length} 道没加上：${failed
           .slice(0, 6)
@@ -365,6 +365,9 @@ Page({
         showCancel: false,
         confirmText: '知道了'
       })
+      if (modal && typeof modal.catch === 'function') {
+        modal.catch(() => {})
+      }
     } else {
       wx.showToast({ title: `已添加 ${done} 道菜`, icon: 'none' })
     }
