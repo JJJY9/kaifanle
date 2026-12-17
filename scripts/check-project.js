@@ -403,7 +403,8 @@ for (const problem of componentRefs.checkPageParams(queries, pageReaders)) {
   errors.push(problem)
 }
 
-// 8.9 WXML 静态类名（class / hover-class / placeholder-class）必须能在对应 WXSS
+// 8.9 WXML 静态类名（class / hover-class / placeholder-class）与动态类名表达式
+//     （class="{{ cond ? 'a' : 'b' }}" 里的结果分支字符串）必须能在对应 WXSS
 //     找到样式定义：页面可命中 app.wxss 全局类，自定义组件默认样式隔离只看自身 WXSS。
 //     mock-ui-regression.js 用作选择器钩子的无样式类名在 TEST_HOOK_CLASSES 里豁免。
 const wxmlClasses = require('./wxml-classes')
@@ -422,11 +423,11 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   const allowed = isComponent
     ? ownClasses
     : new Set([...appClasses, ...ownClasses])
-  const problems = wxmlClasses.checkWxmlClasses(
-    fs.readFileSync(file, 'utf8'),
-    allowed,
-    TEST_HOOK_CLASSES
-  )
+  const source = fs.readFileSync(file, 'utf8')
+  const problems = [
+    ...wxmlClasses.checkWxmlClasses(source, allowed, TEST_HOOK_CLASSES),
+    ...wxmlClasses.checkDynamicClasses(source, allowed, TEST_HOOK_CLASSES)
+  ]
   for (const problem of problems) {
     errors.push(`${rel}: ${problem}`)
   }

@@ -137,3 +137,72 @@ test('仓库内 WXML 静态类名都能在对应 WXSS 找到定义', () => {
     )
   }
 })
+
+test('extractDynamicClassNames 只取结果分支字面量并跳过比较/调用/拼接/静态与 placeholder-class', () => {
+  const wxml = `
+    <view class="chip {{active ? 'on' : 'off'}} {{busy && 'disabled'}}" hover-class="{{pressed ? 'pressed' : 'none'}}"></view>
+    <view class="{{status === 'soldout' ? 'is-soldout' : ''}}"></view>
+    <view class="{{list.indexOf('x') > -1 ? 'hit' : 'miss'}}"></view>
+    <view class="{{'tag-' + type}} {{prefix + '-x'}} {{fn(a, 'arg')}}"></view>
+    <view class="{{cls}} {{map['key']}}"></view>
+    <view class='single {{ok ? "yes" : "no"}}'></view>
+    <view placeholder-class="{{holder ? 'h' : 'i'}}"></view>
+    <view class="{{active ? 'on' : 'off'}}"></view>
+    <!-- <view class="{{ghost ? 'ghost' : ''}}"></view> -->
+  `
+  assert.deepEqual(
+    wxmlClasses.extractDynamicClassNames(wxml).map((x: any) => x.name),
+    ['on', 'off', 'disabled', 'pressed', 'is-soldout', 'hit', 'miss', 'yes', 'no']
+  )
+})
+
+test('checkDynamicClasses 报告动态拼出的缺失类名并豁免测试钩子类名', () => {
+  const wxml = `
+    <view class="ok {{a ? 'ok' : 'missing'}}" hover-class="{{b ? 'hook-only' : 'gone'}}"></view>
+  `
+  const problems = wxmlClasses.checkDynamicClasses(wxml, ['ok'], ['hook-only'])
+  assert.equal(problems.length, 2)
+  assert.ok(problems[0].indexOf('missing') > -1)
+  assert.ok(problems[0].indexOf("a ? 'ok' : 'missing'") > -1)
+  assert.ok(problems[1].indexOf('gone') > -1)
+  assert.deepEqual(
+    wxmlClasses.checkDynamicClasses(
+      wxml,
+      new Set(['ok', 'missing', 'gone']),
+      ['hook-only']
+    ),
+    []
+  )
+})
+
+test('仓库内 WXML 动态类名都能在对应 WXSS 找到定义', () => {
+  const appClasses = wxmlClasses.extractWxssClasses(
+    fs.readFileSync(path.join(ROOT, 'miniprogram', 'app.wxss'), 'utf8')
+  )
+  const files = walk(path.join(ROOT, 'miniprogram'))
+  let dynamicTotal = 0
+  files
+    .filter((file: string) => file.endsWith('.wxml'))
+    .forEach((file: string) => {
+      const rel = path.relative(path.join(ROOT, 'miniprogram'), file).replace(
+        /\\/g,
+        '/'
+      )
+      const wxssFile = file.replace(/\.wxml$/, '.wxss')
+      const ownClasses = fs.existsSync(wxssFile)
+        ? wxmlClasses.extractWxssClasses(fs.readFileSync(wxssFile, 'utf8'))
+        : new Set()
+      const allowed = rel.startsWith('components/')
+        ? ownClasses
+        : new Set([...appClasses, ...ownClasses])
+      const source = fs.readFileSync(file, 'utf8')
+      dynamicTotal += wxmlClasses.extractDynamicClassNames(source).length
+      const problems = wxmlClasses.checkDynamicClasses(
+        source,
+        allowed,
+        TEST_HOOK_CLASSES
+      )
+      assert.deepEqual(problems, [], `${rel}: ${problems.join('; ')}`)
+    })
+  assert.ok(dynamicTotal > 60, `动态类名总数异常: ${dynamicTotal}`)
+})

@@ -56,7 +56,7 @@
         <view
           wx:for="{{achievements}}"
           wx:key="key"
-          class="ach-item {{item.earned ? 'earned' : 'locked'}}"
+          class="ach-item {{item.earned ? '' : 'locked'}}"
         >
           <text class="ach-icon">{{item.icon}}</text>
           <text class="ach-label">{{item.label}}</text>

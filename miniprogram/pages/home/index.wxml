@@ -2,7 +2,7 @@
   <view class="header">
     <view class="top-line">
       <text class="date">{{dateText}}</text>
-      <view class="status {{isOpen ? 'open' : 'closed'}}">
+      <view class="status {{isOpen ? '' : 'closed'}}">
         <view class="status-dot"></view>
         <text>{{isOpen ? '营业中' : '休息中'}}</text>
       </view>
@@ -86,7 +86,7 @@
     </view>
     <view wx:if="{{busyText}}" class="busy-line">{{busyText}}</view>
     <view wx:if="{{mealNotice}}" class="meal-notice">{{mealNotice}}</view>
-    <view wx:if="{{notice}}" class="notice-box {{noticeLong ? 'tappable' : ''}}" bindtap="onToggleNotice">
+    <view wx:if="{{notice}}" class="notice-box" bindtap="onToggleNotice">
       <text class="notice-tag">店长说</text>
       <text class="notice-text {{noticeLong && !noticeExpanded ? 'clamp' : ''}}">{{notice}}</text>
       <text wx:if="{{noticeLong}}" class="notice-toggle">{{noticeExpanded ? '收起' : '展开'}}</text>
