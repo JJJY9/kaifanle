@@ -575,6 +575,74 @@ for (const problem of componentProps.findUnusedComponentProps(
   errors.push(problem)
 }
 
+// 8.15 自定义 tabBar 与组件声明一致性：app.json tabBar.custom 为 true 时，
+//      custom-tab-bar/index.ts 的 data.list 必须与 app.json tabBar.list 的顺序 /
+//      pagePath / text 一致（新增或改名 tab 页漏改自定义 tabBar 时入口错位）；
+//      components/*/index.json、custom-tab-bar/index.json 以及 usingComponents
+//      指向的目标 json 都必须声明 "component": true，否则小程序按页面解析、渲染失败。
+const tabbarRefs = require('./tabbar-refs')
+const tabbarTsPath = path.join(ROOT, 'custom-tab-bar', 'index.ts')
+const customTabList = fs.existsSync(tabbarTsPath)
+  ? tabbarRefs.extractCustomTabList(fs.readFileSync(tabbarTsPath, 'utf8'))
+  : null
+for (const problem of tabbarRefs.checkCustomTabBar(appJson, customTabList)) {
+  errors.push(problem)
+}
+const parsedJsonByFile = {}
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  try {
+    parsedJsonByFile[file] = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (e) {
+    parsedJsonByFile[file] = null
+  }
+}
+const componentJsonEntries = files
+  .filter(f => f.endsWith('.json'))
+  .map(f => ({
+    rel: path.relative(ROOT, f).replace(/\\/g, '/'),
+    json: parsedJsonByFile[f]
+  }))
+for (const problem of tabbarRefs.checkComponentJsons(componentJsonEntries)) {
+  errors.push(problem)
+}
+const componentUsages = []
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  const json = parsedJsonByFile[file]
+  if (!json || !json.usingComponents) {
+    continue
+  }
+  const from = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const name of Object.keys(json.usingComponents)) {
+    const target = json.usingComponents[name]
+    if (typeof target !== 'string') {
+      continue
+    }
+    const base = target.startsWith('/')
+      ? path.join(ROOT, target.slice(1))
+      : path.resolve(path.dirname(file), target)
+    const targetJsonFile = base + '.json'
+    componentUsages.push({
+      from,
+      name,
+      target,
+      json: targetJsonFile in parsedJsonByFile
+        ? parsedJsonByFile[targetJsonFile]
+        : fs.existsSync(targetJsonFile)
+          ? (() => {
+              try {
+                return JSON.parse(fs.readFileSync(targetJsonFile, 'utf8'))
+              } catch (e) {
+                return null
+              }
+            })()
+          : null
+    })
+  }
+}
+for (const problem of tabbarRefs.checkUsingComponents(componentUsages)) {
+  errors.push(problem)
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
