@@ -1172,6 +1172,28 @@ const ALLOW_UNUSED_GLOBAL_DATA = []
   }
 }
 
+// 8.31 生命周期资源清理一致性：onPullDownRefresh 方法体内必须调用
+//      wx.stopPullDownRefresh()（否则下拉转圈永不收起）；赋给 this._x / 模块变量的
+//      setInterval/setTimeout 必须在同文件被对应的 clearInterval/clearTimeout 清理；
+//      xxx.subscribe(...) 必须保存退订函数并在同文件调用（未保存或保存后未调用
+//      都会在页面卸载后泄漏监听器）。见 scripts/lifecycle-cleanup.js。
+const lifecycleCleanup = require('./lifecycle-cleanup')
+{
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const source = fs.readFileSync(file, 'utf8')
+    for (const problem of lifecycleCleanup.checkPullDownStop(source)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+    for (const problem of lifecycleCleanup.checkTimerCleanup(source)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+    for (const problem of lifecycleCleanup.checkSubscriptionCleanup(source)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
