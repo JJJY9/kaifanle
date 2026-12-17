@@ -1335,6 +1335,65 @@ const cloudManifest = require('./cloud-manifest')
   }
 }
 
+// 8.35 订阅消息模板 ID 与通知数据一致性：客户端 config.ts 的
+//      TEMPLATE_ORDER_STATUS / TEMPLATE_NEW_ORDER 与云函数 templates.js 的
+//      ORDER_STATUS_TEMPLATE_ID / NEW_ORDER_TEMPLATE_ID 是两份手工同步的模板 ID，
+//      漂移时客户端拉起 A 模板授权、云端按 B 模板发送，微信 43101 被 catch 吞掉，
+//      通知静默全丢；index.js 的 tpl.<member> 必须是 templates.js 的导出且导出无
+//      死成员；sendSubscribe 调用的模板 ID 常量与数据构造函数必须成对（配错字段
+//      会被 47003 拒绝）；数据对象字段名须为「关键字+序号」且值为 { value: ... }、
+//      不重复；客户端 requestSubscribeMessage 的 tmplIds 只能引用 config.ts 常量，
+//      res[KEY] === 'accept' 的 KEY 须与订阅常量一致，已配置的常量必须被某页面用
+//      于拉起授权。见 scripts/subscribe-refs.js。
+const subscribeRefs = require('./subscribe-refs')
+{
+  const clientConfigPath = path.join(ROOT, 'config.ts')
+  const cloudTemplatesPath = path.join(
+    PROJECT_ROOT,
+    'cloudfunctions',
+    'api',
+    'templates.js'
+  )
+  const cloudIndexPath = path.join(
+    PROJECT_ROOT,
+    'cloudfunctions',
+    'api',
+    'index.js'
+  )
+  if (
+    fs.existsSync(clientConfigPath) &&
+    fs.existsSync(cloudTemplatesPath) &&
+    fs.existsSync(cloudIndexPath)
+  ) {
+    const pageSources = {}
+    for (const file of files.filter(
+      f => f.endsWith('.ts') && !f.endsWith('.d.ts')
+    )) {
+      const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+      if (rel === 'config.ts') {
+        continue
+      }
+      pageSources[rel] = fs.readFileSync(file, 'utf8')
+    }
+    const result = subscribeRefs.checkSubscribeConsistency({
+      clientConfigSource: fs.readFileSync(clientConfigPath, 'utf8'),
+      cloudTemplatesSource: fs.readFileSync(cloudTemplatesPath, 'utf8'),
+      cloudIndexSource: fs.readFileSync(cloudIndexPath, 'utf8'),
+      pageSources
+    })
+    for (const problem of result.problems) {
+      errors.push(problem)
+    }
+    for (const warning of result.warnings) {
+      warnings.push(warning)
+    }
+  } else {
+    warnings.push(
+      '缺少 config.ts / templates.js / 云函数 index.js，跳过订阅消息一致性检查'
+    )
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
