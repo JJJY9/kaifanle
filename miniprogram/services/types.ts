@@ -119,6 +119,7 @@ export interface Order {
   slotUpdatedAt?: number
   address?: string
   scheduledDate?: string
+  requestId?: string
   profile?: {
     dislikes: string[]
     tastes: string[]

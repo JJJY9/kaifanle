@@ -1474,33 +1474,54 @@ export async function getOrder(id: string): Promise<Order | null> {
 
 export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   await delay(150)
+  // 同一个下单请求重试直接返回原订单，避免重复扣库存（与云函数 requestId 幂等一致）
+  const requestId = String((payload && payload.requestId) || '').slice(0, 64)
+  if (requestId) {
+    const existing = loadOrders().find(
+      item => (item as any).requestId === requestId
+    )
+    if (existing) {
+      return { ...existing }
+    }
+  }
   const business = loadBusiness()
-  const setting = business[payload.meal]
+  const rawMeal = payload && payload.meal
+  const meal: MealId =
+    rawMeal === 'breakfast' || rawMeal === 'lunch' || rawMeal === 'dinner'
+      ? rawMeal
+      : 'lunch'
+  const setting = business[meal]
   if (!setting.open) {
     throw new Error('这一餐还没开火，先歇歇')
   }
-  const todayDate = dateInputString()
-  let scheduledDate = String(payload.scheduledDate || todayDate)
+  // 今天与截单时间都按北京时间算，与云函数同一口径
+  const todayDate = chinaDateKey(Date.now())
+  let scheduledDate = String(
+    (payload && payload.scheduledDate) || ''
+  ).slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) {
     scheduledDate = todayDate
   } else if (!isValidCalendarDateKey(scheduledDate)) {
     // 与云函数一致：2026-02-30 这类日期会被 Date 翻滚，不能当合法预订日
     throw new Error('只能预订今天到 7 天内的餐')
   }
-  const maxOrderDate = new Date()
-  maxOrderDate.setDate(maxOrderDate.getDate() + 7)
+  const todayStart = Date.parse(todayDate + 'T00:00:00+08:00')
+  const scheduledStart = Date.parse(scheduledDate + 'T00:00:00+08:00')
   if (
-    scheduledDate < todayDate ||
-    scheduledDate > dateInputString(maxOrderDate)
+    !isFinite(scheduledStart) ||
+    scheduledStart < todayStart ||
+    scheduledStart > todayStart + 7 * 24 * 60 * 60 * 1000
   ) {
     throw new Error('只能预订今天到 7 天内的餐')
   }
-  const isToday = scheduledDate === todayDate
-  const nowDate = new Date()
-  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes()
-  const [deadlineHour, deadlineMinute] = setting.deadline.split(':').map(Number)
-  if (isToday && nowMinutes > deadlineHour * 60 + deadlineMinute) {
-    throw new Error('这一餐已经截单啦，下次早点来')
+  // 只对「今天」的订单检查截单时间，提前预订不受当天截单限制
+  if (scheduledDate === todayDate) {
+    const beijing = new Date(Date.now() + 8 * 60 * 60 * 1000)
+    const nowMinutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes()
+    const [deadlineHour, deadlineMinute] = setting.deadline.split(':').map(Number)
+    if (nowMinutes > deadlineHour * 60 + deadlineMinute) {
+      throw new Error('这一餐已经截单啦，下次早点来')
+    }
   }
   if (
     Array.isArray(business.closedDates) &&
@@ -1508,7 +1529,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   ) {
     throw new Error('这一天休息，换个日子吧')
   }
-  const weekday = new Date(scheduledDate + 'T00:00:00').getDay()
+  const weekday = new Date(scheduledStart + 8 * 60 * 60 * 1000).getUTCDay()
   if (
     Array.isArray(business.weeklyClosed) &&
     business.weeklyClosed.indexOf(weekday) > -1
@@ -1516,34 +1537,85 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
     throw new Error('这一天固定休息，换个日子吧')
   }
 
-  const menu = loadMenus()[`${scheduledDate}_${payload.meal}`]
+  const menu = loadMenus()[`${scheduledDate}_${meal}`]
   if (menu && menu.open === false) {
     throw new Error('这一餐还没排菜单')
   }
 
+  if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
+    throw new Error('订单是空的')
+  }
+  if (payload.items.length > 20) {
+    throw new Error('一次最多点 20 道菜')
+  }
+
+  // 同一道菜可能按规格/备注拆成多行，库存按行依次扣减（与云函数一致），
+  // 多行合计超出剩余库存时后面的行必须被拦下，不能卖成负库存
+  const remainingStock: Record<string, number> = {}
   const stockChanges: Array<{ dish: Dish; qty: number }> = []
-  const orderItems = payload.items.map(item => {
-    const dish = dishes.find(entry => entry.id === item.dishId)
+  const orderItems = payload.items.map(raw => {
+    if (!raw || typeof raw !== 'object') {
+      throw new Error('订单数据不正确')
+    }
+    const dish = dishes.find(entry => entry.id === raw.dishId)
     if (!dish) {
-      throw new Error('菜品不存在')
+      throw new Error('有菜品已经下架了，请刷新菜单')
     }
     if (dish.status !== 'on') {
-      throw new Error(`${dish.name} 已售罄`)
+      throw new Error(`${dish.name} 已售罄，换一道吧`)
     }
-    if (menu && menu.dishIds.indexOf(item.dishId) === -1) {
+    // 即使这一餐没有排菜单，也要校验菜品是否供应这一餐
+    if (!Array.isArray(dish.meals) || dish.meals.indexOf(meal) === -1) {
       throw new Error(`${dish.name} 这一餐不供应`)
     }
+    if (menu && menu.dishIds.indexOf(raw.dishId) === -1) {
+      throw new Error(`${dish.name} 这一餐不供应`)
+    }
+    const qty = Number(raw.qty)
+    if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
+      throw new Error('菜品数量不正确')
+    }
     const limited = typeof dish.stock === 'number' && dish.stock >= 0
-    if (limited && dish.stock < item.qty) {
-      throw new Error(`${dish.name} 卖完了`)
-    }
     if (limited) {
-      stockChanges.push({ dish, qty: item.qty })
+      if (remainingStock[dish.id] === undefined) {
+        remainingStock[dish.id] = dish.stock as number
+      }
+      if (remainingStock[dish.id] < qty) {
+        throw new Error(`${dish.name} 卖完了，换一道吧`)
+      }
+      remainingStock[dish.id] -= qty
+      stockChanges.push({ dish, qty })
     }
+    const specs = Array.isArray(raw.specs)
+      ? raw.specs
+          .filter(spec => typeof spec === 'string' && spec.trim())
+          .map(spec => spec.trim().slice(0, 20))
+          .filter((spec, index, list) => list.indexOf(spec) === index)
+          .slice(0, 10)
+      : []
+    const basePrice = Number(dish.price)
+    if (!isFinite(basePrice) || basePrice < 0) {
+      throw new Error(`${dish.name} 价格异常，请联系掌柜`)
+    }
+    const addonSum = (dish.addons || [])
+      .filter(addon => specs.indexOf(addon.name) > -1)
+      .reduce(
+        (sum, addon) => sum + Math.max(0, Number(addon.price) || 0),
+        0
+      )
+    // 与云函数一致：按菜品单价 + 已选加料按分四舍五入重新计价，不信任客户端传来的金额
+    const unitPrice = Math.round((basePrice + addonSum) * 100) / 100
     return {
-      ...item,
+      dishId: dish.id,
+      name: dish.name,
+      price: unitPrice,
       cost: Math.max(0, Math.min(999, Number(dish.cost) || 0)),
-      allergens: (dish.allergens || []).slice(0, 8),
+      qty,
+      specs,
+      note: String(raw.note || '').slice(0, 50),
+      allergens: Array.isArray(dish.allergens)
+        ? dish.allergens.slice(0, 8)
+        : [],
       stockDeducted: limited
     }
   })
@@ -1554,16 +1626,20 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   const profile = loadProfile()
   const orders = loadOrders()
   const now = Date.now()
+  const amount = orderItems.reduce(
+    (sum, item) => Math.round((sum + item.price * item.qty) * 100) / 100,
+    0
+  )
   const order: Order = {
     id: `o${now}`,
     no: String(orders.length + 1).padStart(3, '0'),
     items: orderItems,
-    amount: payload.amount,
-    meal: payload.meal,
-    expectedTime: payload.expectedTime,
-    mode: payload.mode,
-    note: payload.note,
-    address: String(payload.address || '').slice(0, 60),
+    amount,
+    meal,
+    expectedTime: String(payload.expectedTime || '尽快').slice(0, 20),
+    mode: String(payload.mode || '在家吃').slice(0, 20),
+    note: String(payload.note || '').slice(0, 100),
+    address: String(payload.address || '').trim().slice(0, 60),
     scheduledDate,
     profile: {
       dislikes: profile.dislikes.slice(),
@@ -1572,6 +1648,9 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
     status: 'pending',
     timeline: [{ status: 'pending', title: '已下单', time: now }],
     createdAt: now
+  }
+  if (requestId) {
+    order.requestId = requestId
   }
   orders.unshift(order)
   orderItems.forEach(item => {
