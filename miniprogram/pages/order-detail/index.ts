@@ -20,6 +20,7 @@ import {
 } from '../../utils/format'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
 import { getPixelRatio } from '../../utils/system'
+import { navTo } from '../../utils/nav'
 
 const FLOW: OrderStatus[] = [
   'pending',
@@ -843,7 +844,7 @@ Page({
   onItemRecipe(e: any) {
     const id = String((e && e.currentTarget && e.currentTarget.dataset.id) || '')
     if (id) {
-      wx.navigateTo({ url: '/pages/recipe/index?id=' + id })
+      navTo('/pages/recipe/index?id=' + id)
     }
   },
 

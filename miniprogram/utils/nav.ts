@@ -1,3 +1,19 @@
+// 打开新页面：页面栈已满（最多 10 层）等情况下 navigateTo 会失败，没有 fail
+// 兜底时点击没有任何反应——失败时改用 redirectTo 替换当前页打开
+export function navTo(url: string): void {
+  wx.navigateTo({
+    url,
+    fail: () => {
+      wx.redirectTo({
+        url,
+        fail: () => {
+          wx.showToast({ title: '页面打开失败', icon: 'none' })
+        }
+      })
+    }
+  })
+}
+
 // 延迟返回上一页：页面在延迟期间被卸载/切走时不再误退别的页面
 export function backAfter(delay = 500): void {
   const page = getCurrentPages().slice(-1)[0]

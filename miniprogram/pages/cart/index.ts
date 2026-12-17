@@ -8,6 +8,7 @@ import {
 } from '../../utils/format'
 import { dishEmoji } from '../../utils/dish-emoji'
 import { MAX_LINE_QTY } from '../../utils/order-rules'
+import { navTo } from '../../utils/nav'
 
 const MEAL_ORDER: MealId[] = ['breakfast', 'lunch', 'dinner']
 
@@ -162,9 +163,7 @@ Page({
       wx.showToast({ title: '这一餐已过期，清掉吧', icon: 'none' })
       return
     }
-    wx.navigateTo({
-      url: `/pages/checkout/index?meal=${meal}&date=${date}`
-    })
+    navTo(`/pages/checkout/index?meal=${meal}&date=${date}`)
   },
 
   onGoHome() {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { backAfter } from '../miniprogram/utils/nav'
+import { backAfter, navTo } from '../miniprogram/utils/nav'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -78,4 +78,38 @@ test('backAfter 默认延迟不应立即触发导航', async () => {
   // 等默认 500ms 定时器结束，避免测试进程悬挂
   await wait(520)
   assert.deepEqual(calls, [{ api: 'navigateBack', arg: { delta: 1 } }])
+})
+
+test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败给出提示', () => {
+  const calls: Array<{ api: string; arg: any }> = []
+  ;(globalThis as any).wx = {
+    navigateTo(arg: any) {
+      calls.push({ api: 'navigateTo', arg })
+    },
+    redirectTo(arg: any) {
+      calls.push({ api: 'redirectTo', arg })
+    },
+    showToast(arg: any) {
+      calls.push({ api: 'showToast', arg })
+    }
+  }
+  navTo('/pages/cart/index?from=1')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].api, 'navigateTo')
+  assert.equal(calls[0].arg.url, '/pages/cart/index?from=1')
+  assert.equal(typeof calls[0].arg.fail, 'function')
+
+  // navigateTo 失败（如页面栈满）→ redirectTo 同 url
+  calls[0].arg.fail({ errMsg: 'navigateTo:fail webview count limit exceed' })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].api, 'redirectTo')
+  assert.equal(calls[1].arg.url, '/pages/cart/index?from=1')
+  assert.equal(typeof calls[1].arg.fail, 'function')
+
+  // redirectTo 也失败 → 提示用户，不再继续跳转
+  calls[1].arg.fail({ errMsg: 'redirectTo:fail' })
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].api, 'showToast')
+  assert.equal(calls[2].arg.title, '页面打开失败')
+  assert.equal(calls[2].arg.icon, 'none')
 })

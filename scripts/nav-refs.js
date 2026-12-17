@@ -5,8 +5,14 @@
  *   "can not navigateTo a tabbar page"），必须改用 wx.switchTab。
  * - wx.switchTab 只能指向 app.json tabBar.list 中登记的页面，且 url 不能带
  *   query 参数（带了也不会生效）。
- * 只校验能静态解析的字面量 url；变量/动态拼接（如 url: this.nextUrl）跳过。
+ * - wx.navigateTo 必须有 page-stack-full 兜底：页面栈已满（最多 10 层）等失败
+ *   情况下没有 fail 回调时点击没有任何反应，fail 回调里须用 wx.redirectTo 兜底
+ *   （仓内统一走 utils/nav.ts 的 navTo）。
+ * 只校验能静态解析的字面量 url；变量/动态拼接（如 url: this.nextUrl）跳过，
+ * navTo('...') 的字面量 url 按 navigateTo 同等校验。
  */
+
+const { maskSource, lineAt, parseObjectProps } = require('./ui-dialog-limits')
 
 const NAV_METHODS = ['navigateTo', 'redirectTo', 'switchTab', 'reLaunch']
 
@@ -164,8 +170,24 @@ function findUrlLiteral(arg) {
   return null
 }
 
+// 整个表达式就是一个字符串（'..' / ".." / `..`）时返回其内容，否则 null。
+function readWholeStringLiteral(expr) {
+  const s = String(expr || '').trim()
+  const quote = s[0]
+  if (quote !== "'" && quote !== '"' && quote !== '`') {
+    return null
+  }
+  const end = quote === '`' ? skipTemplate(s, 0) : skipQuoted(s, 0, quote)
+  if (s.slice(end).trim() !== '') {
+    return null
+  }
+  return s.slice(1, Math.max(1, end - 1))
+}
+
 // 返回 [{ method, url, hasQuery }]，url 为字面量原文（含 query / ${} 插值）。
 // 非字面量 url（url: url、url: getUrl() 等）跳过。
+// utils/nav.ts 的 navTo('...') 按 navigateTo 同等收录，改走统一兜底后不丢
+// tabBar 页校验。
 function extractNavCalls(source) {
   const text = stripComments(source)
   const calls = []
@@ -181,6 +203,20 @@ function extractNavCalls(source) {
     }
     calls.push({
       method: match[1],
+      url,
+      hasQuery: url.indexOf('?') > -1
+    })
+  }
+  const navToRe = /(?<![\w$.])navTo\s*\(/g
+  while ((match = navToRe.exec(text))) {
+    const openIndex = text.indexOf('(', match.index)
+    const end = findCallEnd(text, openIndex)
+    const url = readWholeStringLiteral(text.slice(openIndex + 1, end))
+    if (url === null) {
+      continue
+    }
+    calls.push({
+      method: 'navigateTo',
       url,
       hasQuery: url.indexOf('?') > -1
     })
@@ -231,9 +267,54 @@ function checkNavCalls(source, tabPages) {
   return problems
 }
 
+// 扫出所有 `wx.navigateTo({ ... })` 对象字面量调用（字符串/注释已掩码，行号可取）。
+function extractNavigateToCalls(source) {
+  const raw = String(source || '')
+  const masked = maskSource(raw)
+  const re = /\bwx\s*\.\s*navigateTo\s*\(\s*\{/g
+  const out = []
+  let m
+  while ((m = re.exec(masked))) {
+    const brace = m.index + m[0].length - 1
+    const parsed = parseObjectProps(masked, raw, brace)
+    out.push({ index: m.index, line: lineAt(raw, m.index), props: parsed.props })
+  }
+  return out
+}
+
+function countNavigateToCalls(source) {
+  return extractNavigateToCalls(source).length
+}
+
+// 校验每个 wx.navigateTo({...}) 都带 fail 回调且回调体里用 wx.redirectTo 兜底。
+// fail 是动态引用（this.x / handler 变量）时静态看不到兜底，按缺失报错——
+// 改成内联回调或 utils/nav.ts 的 navTo。
+function checkNavigateToFallback(source) {
+  const problems = []
+  for (const call of extractNavigateToCalls(source)) {
+    const at = `第 ${call.line} 行`
+    const fail = call.props.fail
+    if (!fail) {
+      problems.push(
+        `${at} wx.navigateTo 没有 fail 回调：页面栈满（最多 10 层）时点击没有任何反应，需在 fail 里用 wx.redirectTo 兜底（或改用 utils/nav.ts 的 navTo）`
+      )
+      continue
+    }
+    if (!/(?:^|[^\w$])redirectTo\s*\(/.test(maskSource(fail.text))) {
+      problems.push(
+        `${at} wx.navigateTo 的 fail 回调没有用 wx.redirectTo 兜底：页面栈满时点击没有任何反应（或改用 utils/nav.ts 的 navTo）`
+      )
+    }
+  }
+  return problems
+}
+
 module.exports = {
   NAV_METHODS,
   extractNavCalls,
   normalizeRoute,
-  checkNavCalls
+  checkNavCalls,
+  extractNavigateToCalls,
+  countNavigateToCalls,
+  checkNavigateToFallback
 }

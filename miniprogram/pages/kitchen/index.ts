@@ -44,6 +44,7 @@ import { fitTextByWidth } from '../../utils/canvas-text'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { TEMPLATE_NEW_ORDER } from '../../config'
 import { getPixelRatio } from '../../utils/system'
+import { navTo } from '../../utils/nav'
 
 const REPLY_PHRASES = [
   '谢谢喜欢，下次多加点',
@@ -3051,7 +3052,7 @@ Page({
   onHistoryTap(e: any) {
     const id = e.currentTarget.dataset.id
     if (id) {
-      wx.navigateTo({ url: '/pages/order-detail/index?id=' + id })
+      navTo('/pages/order-detail/index?id=' + id)
     }
   },
 
@@ -3236,36 +3237,36 @@ Page({
   onViewRecipe(e: any) {
     const id = e.currentTarget.dataset.id
     if (id) {
-      wx.navigateTo({ url: '/pages/recipe/index?id=' + id })
+      navTo('/pages/recipe/index?id=' + id)
     }
   },
 
   onAddDish() {
-    wx.navigateTo({ url: '/pages/dish-edit/index' })
+    navTo('/pages/dish-edit/index')
   },
 
   onCategories() {
-    wx.navigateTo({ url: '/pages/category-manage/index' })
+    navTo('/pages/category-manage/index')
   },
 
   onTemplates() {
-    wx.navigateTo({ url: '/pages/dish-templates/index' })
+    navTo('/pages/dish-templates/index')
   },
 
   onBusiness() {
-    wx.navigateTo({ url: '/pages/business/index' })
+    navTo('/pages/business/index')
   },
 
   onMenu() {
-    wx.navigateTo({ url: '/pages/menu-edit/index' })
+    navTo('/pages/menu-edit/index')
   },
 
   onWeekMenus() {
-    wx.navigateTo({ url: '/pages/week-menus/index' })
+    navTo('/pages/week-menus/index')
   },
 
   onReport() {
-    wx.navigateTo({ url: '/pages/report/index' })
+    navTo('/pages/report/index')
   },
 
   onEditDish(e: any) {
@@ -3277,7 +3278,7 @@ Page({
       ? e.currentTarget.dataset.id
       : ''
     if (id) {
-      wx.navigateTo({ url: '/pages/dish-edit/index?id=' + id })
+      navTo('/pages/dish-edit/index?id=' + id)
     }
   },
 

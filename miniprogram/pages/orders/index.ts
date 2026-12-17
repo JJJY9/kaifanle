@@ -5,6 +5,7 @@ import {
   filterOrdersView,
   groupOrdersView
 } from '../../utils/orders-view'
+import { navTo } from '../../utils/nav'
 
 const COLLAPSED_DATES_KEY = 'kfl_order_collapsed_dates_v1'
 
@@ -233,7 +234,7 @@ Page({
   },
 
   onGoFootprint() {
-    wx.navigateTo({ url: '/pages/my-report/index' })
+    navTo('/pages/my-report/index')
   },
 
   onPageScroll(e: any) {
@@ -331,7 +332,7 @@ Page({
     if (!id) {
       return
     }
-    wx.navigateTo({ url: `/pages/order-detail/index?id=${id}` })
+    navTo(`/pages/order-detail/index?id=${id}`)
   },
 
   onGoHome() {

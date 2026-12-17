@@ -12,6 +12,7 @@ import {
   templateToDishInput
 } from '../../utils/template-view'
 import type { TemplateItem } from '../../utils/template-view'
+import { navTo } from '../../utils/nav'
 
 const ALL_TEMPLATES = DISH_TEMPLATES.concat(DISH_BANK)
 const CATEGORY_KEY = 'templateCategoryFilter'
@@ -233,7 +234,7 @@ Page({
       wx.showToast({ title: '正在添加，稍等一下', icon: 'none' })
       return
     }
-    wx.navigateTo({ url: '/pages/dish-import/index' })
+    navTo('/pages/dish-import/index')
   },
 
   onCustomAdd() {
@@ -241,7 +242,7 @@ Page({
       wx.showToast({ title: '正在添加，稍等一下', icon: 'none' })
       return
     }
-    wx.navigateTo({ url: '/pages/dish-edit/index' })
+    navTo('/pages/dish-edit/index')
   },
 
   async onAddOne(e: any) {

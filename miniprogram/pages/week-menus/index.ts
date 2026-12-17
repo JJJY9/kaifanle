@@ -20,6 +20,7 @@ import {
   weekPosterDayTitle,
   weekPosterMealText
 } from '../../utils/week-view'
+import { navTo } from '../../utils/nav'
 
 Page({
   data: {
@@ -117,9 +118,9 @@ Page({
   onEmptyAction() {
     const kind = this.data.emptyKind
     if (kind === 'menu') {
-      wx.navigateTo({ url: '/pages/menu-edit/index' })
+      navTo('/pages/menu-edit/index')
     } else if (kind === 'business') {
-      wx.navigateTo({ url: '/pages/business/index' })
+      navTo('/pages/business/index')
     } else if (kind === 'home') {
       wx.switchTab({ url: '/pages/home/index' })
     }
@@ -157,7 +158,7 @@ Page({
   },
 
   onGoMenu() {
-    wx.navigateTo({ url: '/pages/menu-edit/index' })
+    navTo('/pages/menu-edit/index')
   },
 
   onDayTap(e: any) {

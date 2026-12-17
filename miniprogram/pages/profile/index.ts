@@ -9,6 +9,7 @@ import {
   formatSyncTime,
   normalizeStatsView
 } from '../../utils/profile-view'
+import { navTo } from '../../utils/nav'
 
 const LAST_SYNC_KEY = 'kfl_last_sync_v1'
 
@@ -218,37 +219,37 @@ Page({
     const key = e.currentTarget.dataset.key
 
     if (key === 'wish') {
-      wx.navigateTo({ url: '/pages/wishes/index' })
+      navTo('/pages/wishes/index')
       return
     }
 
     if (key === 'prefs') {
-      wx.navigateTo({ url: '/pages/preferences/index' })
+      navTo('/pages/preferences/index')
       return
     }
 
     if (key === 'coupon') {
-      wx.navigateTo({ url: '/pages/coupons/index' })
+      navTo('/pages/coupons/index')
       return
     }
 
     if (key === 'reviews') {
-      wx.navigateTo({ url: '/pages/reviews/index' })
+      navTo('/pages/reviews/index')
       return
     }
 
     if (key === 'favorites') {
-      wx.navigateTo({ url: '/pages/favorites/index' })
+      navTo('/pages/favorites/index')
       return
     }
 
     if (key === 'footprint') {
-      wx.navigateTo({ url: '/pages/my-report/index' })
+      navTo('/pages/my-report/index')
       return
     }
 
     if (key === 'kitchen') {
-      wx.navigateTo({ url: '/pages/kitchen/index' })
+      navTo('/pages/kitchen/index')
       return
     }
 
@@ -365,12 +366,12 @@ Page({
     }
 
     if (key === 'privacy') {
-      wx.navigateTo({ url: '/pages/privacy/index' })
+      navTo('/pages/privacy/index')
       return
     }
 
     if (key === 'recipes') {
-      wx.navigateTo({ url: '/pages/recipe-list/index' })
+      navTo('/pages/recipe-list/index')
       return
     }
 

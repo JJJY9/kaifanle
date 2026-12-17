@@ -33,6 +33,7 @@ import { addOrderToCart } from '../../utils/reorder'
 import { sameDayWaitText } from '../../utils/wait'
 import { toDishCardView, toDishCardViews } from '../../utils/dish-view'
 import type { DishCardView } from '../../utils/dish-view'
+import { navTo } from '../../utils/nav'
 import {
   buildActiveOrderView,
   buildLastOrderView,
@@ -700,7 +701,7 @@ Page({
   },
 
   onCartOverview() {
-    wx.navigateTo({ url: '/pages/cart/index' })
+    navTo('/pages/cart/index')
   },
 
   matchesDislikes(dish: Dish): boolean {
@@ -886,7 +887,7 @@ Page({
   },
 
   onWeekReport() {
-    wx.navigateTo({ url: '/pages/my-report/index' })
+    navTo('/pages/my-report/index')
   },
 
   onCopyWeek() {
@@ -919,7 +920,7 @@ Page({
   },
 
   onCouponReminder() {
-    wx.navigateTo({ url: '/pages/coupons/index' })
+    navTo('/pages/coupons/index')
   },
 
   async loadActiveOrder() {
@@ -1032,7 +1033,7 @@ Page({
     if (!order) {
       return
     }
-    wx.navigateTo({ url: `/pages/order-detail/index?id=${order.id}` })
+    navTo(`/pages/order-detail/index?id=${order.id}`)
   },
 
   onCopyActiveOrder() {
@@ -1228,7 +1229,7 @@ Page({
       })
       return
     }
-    wx.navigateTo({ url: '/pages/wishes/index' })
+    navTo('/pages/wishes/index')
   },
 
   filterDishes(keyword: string): DishCardView[] {
@@ -1395,7 +1396,7 @@ Page({
   },
 
   onGoWish() {
-    wx.navigateTo({ url: '/pages/wishes/index' })
+    navTo('/pages/wishes/index')
   },
 
   onClearHistory() {
@@ -1417,7 +1418,7 @@ Page({
   },
 
   onWeekMenus() {
-    wx.navigateTo({ url: '/pages/week-menus/index' })
+    navTo('/pages/week-menus/index')
   },
 
   onSurprise() {
@@ -1565,11 +1566,11 @@ Page({
   onRecipeTap(e: any) {
     const dish = e.detail && e.detail.dish
     if (dish && dish.id) {
-      wx.navigateTo({
-        url: `/pages/recipe/index?id=${dish.id}&meal=${
+      navTo(
+        `/pages/recipe/index?id=${dish.id}&meal=${
           this.data.selectedMeal
         }&date=${this.data.selectedDate}`
-      })
+      )
     }
   },
 
@@ -1658,7 +1659,7 @@ Page({
       return
     }
     let url = `/pages/checkout/index?meal=${this.data.selectedMeal}&date=${this.data.selectedDate}`
-    wx.navigateTo({ url })
+    navTo(url)
   },
 
   onPullDownRefresh() {

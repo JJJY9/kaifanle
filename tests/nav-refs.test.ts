@@ -131,3 +131,100 @@ test('仓库内全部 TS 源码的导航调用与 app.json tabBar 校验通过',
   })
   assert.ok(navTotal >= 50, `静态可解析的导航调用数量异常: ${navTotal}`)
 })
+
+test('extractNavCalls 收录 navTo 字面量并按 navigateTo 规则校验 tabBar 页', () => {
+  const source = `
+    navTo('/pages/cart/index?from=1')
+    navTo(\`/pages/recipe/index?id=\${id}\`)
+    navTo(url)
+    // navTo('/pages/home/index')
+    this.navTo('/pages/orders/index')
+  `
+  assert.deepEqual(navRefs.extractNavCalls(source), [
+    { method: 'navigateTo', url: '/pages/cart/index?from=1', hasQuery: true },
+    {
+      method: 'navigateTo',
+      url: '/pages/recipe/index?id=${id}',
+      hasQuery: true
+    }
+  ])
+  const tabs = ['pages/home/index', 'pages/orders/index']
+  assert.deepEqual(navRefs.checkNavCalls(`navTo('/pages/cart/index')`, tabs), [])
+  const tab = navRefs.checkNavCalls(`navTo('/pages/orders/index')`, tabs)
+  assert.equal(tab.length, 1)
+  assert.ok(tab[0].indexOf('/pages/orders/index') > -1)
+  // 变量 url 静态不可解析，跳过
+  assert.deepEqual(navRefs.checkNavCalls(`navTo(url)`, tabs), [])
+})
+
+test('checkNavigateToFallback 要求 fail 回调里用 redirectTo 兜底', () => {
+  // 没有 fail 报错
+  const missing = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({ url: '/pages/cart/index' })`
+  )
+  assert.equal(missing.length, 1)
+  assert.ok(missing[0].indexOf('第 1 行') > -1)
+  assert.ok(missing[0].indexOf('没有 fail 回调') > -1)
+  // fail 里没有 redirectTo 报错
+  const noRedirect = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({ url, fail: () => { this._flag = false } })`
+  )
+  assert.equal(noRedirect.length, 1)
+  assert.ok(noRedirect[0].indexOf('没有用 wx.redirectTo 兜底') > -1)
+  // 注释或字符串里的 redirectTo 不算
+  const fake = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({ url, fail: () => { /* wx.redirectTo({ url }) */ } })`
+  )
+  assert.equal(fake.length, 1)
+  // 动态 fail 引用看不到兜底，按缺失报错
+  const dynamicFail = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({ url, fail: this.onFail })`
+  )
+  assert.equal(dynamicFail.length, 1)
+  // 带 redirectTo 兜底通过
+  assert.deepEqual(
+    navRefs.checkNavigateToFallback(
+      `wx.navigateTo({
+        url,
+        fail: () => {
+          wx.redirectTo({
+            url,
+            fail: () => {
+              wx.showToast({ title: '页面打开失败', icon: 'none' })
+            }
+          })
+        }
+      })`
+    ),
+    []
+  )
+  // 回调式嵌套跳转与外层互不干扰：外层 fail 的 redirectTo 不能顶替内层
+  const nested = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({
+      url,
+      fail: () => wx.redirectTo({ url })
+    })
+    wx.navigateTo({ url: '/pages/cart/index' })`
+  )
+  assert.equal(nested.length, 1)
+  // 非对象字面量参数（wx.navigateTo(opts)）跳过
+  assert.deepEqual(navRefs.checkNavigateToFallback(`wx.navigateTo(opts)`), [])
+})
+
+test('仓库内全部 TS 的 wx.navigateTo 都带页面栈满兜底', () => {
+  const files = walk(path.join(ROOT, 'miniprogram')).filter(
+    (file: string) => file.endsWith('.ts') && !file.endsWith('.d.ts')
+  )
+  let total = 0
+  files.forEach((file: string) => {
+    const source = fs.readFileSync(file, 'utf8')
+    total += navRefs.countNavigateToCalls(source)
+    const problems = navRefs.checkNavigateToFallback(source)
+    assert.deepEqual(
+      problems,
+      [],
+      `${path.relative(ROOT, file)}: ${problems.join('; ')}`
+    )
+  })
+  assert.ok(total >= 8, `wx.navigateTo 调用数量异常: ${total}`)
+})

@@ -585,10 +585,17 @@ Page({
     if (this.data.isAdmin && this.dishId) {
       // 保存/删除后 dish-edit 会返回本页，onShow 时静默重载菜品
       this._reloadOnShow = true
+      const url = `/pages/dish-edit/index?id=${this.dishId}`
       wx.navigateTo({
-        url: `/pages/dish-edit/index?id=${this.dishId}`,
+        url,
         fail: () => {
           this._reloadOnShow = false
+          wx.redirectTo({
+            url,
+            fail: () => {
+              wx.showToast({ title: '页面打开失败', icon: 'none' })
+            }
+          })
         }
       })
     }

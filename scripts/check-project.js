@@ -1567,6 +1567,25 @@ const wxToastLoading = require('./wx-toast-loading')
   }
 }
 
+// 8.42 navigateTo 页面栈满兜底一致性：wx.navigateTo 在页面栈已满（最多 10 层）
+//      等情况下会失败，没有 fail 回调时点击没有任何反应——每个
+//      wx.navigateTo({...}) 都必须带 fail 并在回调体里用 wx.redirectTo 兜底
+//      （仓内统一用 utils/nav.ts 的 navTo）。见 scripts/nav-refs.js。
+{
+  let navToCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    navToCallCount += navRefs.countNavigateToCalls(tsSource)
+    for (const problem of navRefs.checkNavigateToFallback(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (navToCallCount === 0) {
+    warnings.push('未发现 wx.navigateTo 调用，跳过页面栈满兜底检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
