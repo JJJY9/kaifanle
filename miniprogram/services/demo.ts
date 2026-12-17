@@ -1391,12 +1391,23 @@ export async function getOrdersInRange(
   endDate: string
 ): Promise<Order[]> {
   await delay(60)
-  const dateRe = /^\d{4}-\d{2}-\d{2}$/
-  if (!dateRe.test(String(startDate)) || !dateRe.test(String(endDate))) {
+  const startText = String(startDate || '')
+  const endText = String(endDate || '')
+  // 与云函数同口径：真实日历回环校验（2026-02-31 不翻滚放行），最多一年
+  if (
+    !isValidCalendarDateKey(startText) ||
+    !isValidCalendarDateKey(endText) ||
+    startText > endText
+  ) {
     throw new Error('日期范围不正确')
   }
-  if (startDate > endDate) {
+  const rangeStartTs = Date.parse(startText + 'T00:00:00+08:00')
+  const rangeEndDayTs = Date.parse(endText + 'T00:00:00+08:00')
+  if (!isFinite(rangeStartTs) || !isFinite(rangeEndDayTs)) {
     throw new Error('日期范围不正确')
+  }
+  if (rangeEndDayTs - rangeStartTs > 366 * 24 * 60 * 60 * 1000) {
+    throw new Error('日期范围最多一年')
   }
   return loadOrders()
     .filter(order => {
@@ -2579,6 +2590,22 @@ export async function saveMyProfile(
   return JSON.parse(JSON.stringify(profileCache))
 }
 
+// 与云函数口径一致：统计时订单条目容错（非数组或含 null 条目跳过），份数数值化
+function statOrderItems(order: any): any[] {
+  return Array.isArray(order && order.items)
+    ? order.items.filter(item => isPlainObject(item))
+    : []
+}
+
+function statItemQty(item: any): number {
+  const qty = Number(item && item.qty)
+  return isFinite(qty) ? qty : 0
+}
+
+function statRated(order: any): boolean {
+  return typeof order.rating === 'number' && order.rating > 0
+}
+
 export async function getStats(): Promise<StoreStats> {
   await delay(60)
   const orders = loadOrders()
@@ -2596,13 +2623,15 @@ export async function getStats(): Promise<StoreStats> {
   )
   const dishCount: Record<string, number> = {}
   active.forEach(order => {
-    order.items.forEach(item => {
-      dishCount[item.name] = (dishCount[item.name] || 0) + item.qty
+    statOrderItems(order).forEach(item => {
+      dishCount[item.name] =
+        (dishCount[item.name] || 0) + statItemQty(item)
     })
   })
   const top = Object.keys(dishCount)
     .map(name => ({ name, qty: dishCount[name] }))
     .sort((a, b) => b.qty - a.qty)[0]
+  const rated = today.filter(statRated)
   return {
     orderCount: active.length,
     completed: today.filter(order => order.status === 'completed').length,
@@ -2610,18 +2639,16 @@ export async function getStats(): Promise<StoreStats> {
     topDish: top ? top.name : '',
     topQty: top ? top.qty : 0,
     totalOrders: orders.filter(order => order.status !== 'cancelled').length,
-    ratedCount: active.filter(order => order.rating).length,
-    avgRating: active.filter(order => order.rating).length
+    ratedCount: rated.length,
+    avgRating: rated.length
       ? Number(
           (
-            active
-              .filter(order => order.rating)
-              .reduce((sum, order) => sum + Number(order.rating), 0) /
-            active.filter(order => order.rating).length
+            rated.reduce((sum, order) => sum + Number(order.rating), 0) /
+            rated.length
           ).toFixed(1)
         )
       : 0,
-    goodRatings: active.filter(order => order.rating === 3).length
+    goodRatings: today.filter(order => order.rating === 3).length
   }
 }
 
@@ -2639,10 +2666,16 @@ export async function getKitchenStatus(): Promise<KitchenStatus> {
 
 export async function getDishSales(name: string): Promise<DishSales> {
   await delay(60)
-  const target = String(name || '').trim()
+  const target = String(name || '')
+    .trim()
+    .slice(0, 30)
+  if (!target) {
+    throw new Error('缺少菜品名称')
+  }
   let qty = 0
   let orders = 0
-  const start = Date.now() - 29 * 24 * 60 * 60 * 1000
+  // 与云函数同口径：近 30 个自然日按北京时间当天 0 点起算
+  const start = chinaDayStart(Date.now()) - 29 * 24 * 60 * 60 * 1000
   const dailyMap: Record<string, { date: string; qty: number }> = {}
   for (let i = 6; i >= 0; i--) {
     const date = chinaDateKey(Date.now() - i * 24 * 60 * 60 * 1000)
@@ -2655,9 +2688,9 @@ export async function getDishSales(name: string): Promise<DishSales> {
         return
       }
       let matched = 0
-      order.items.forEach(item => {
+      statOrderItems(order).forEach(item => {
         if (item.name === target) {
-          const count = Number(item.qty || 0)
+          const count = statItemQty(item)
           qty += count
           matched += count
         }
@@ -2708,10 +2741,10 @@ export async function getDishStats(dishId: string): Promise<DishStats> {
         return
       }
       let matched = false
-      ;(order.items || []).forEach(item => {
+      statOrderItems(order).forEach(item => {
         if (item.dishId === target) {
           matched = true
-          qty += Number(item.qty || 0)
+          qty += statItemQty(item)
         }
       })
       if (!matched) {
@@ -2765,13 +2798,13 @@ function buildTopRatedDishes(orders: Order[]) {
     .slice()
     .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))
     .forEach(order => {
-      const rating = Number(order.rating)
+      const rating = typeof order.rating === 'number' ? order.rating : NaN
       if (!Number.isInteger(rating) || rating < 1 || rating > 3) {
         return
       }
       const seenIds: Record<string, boolean> = {}
       const seenNames: Record<string, boolean> = {}
-      ;(order.items || []).forEach(item => {
+      statOrderItems(order).forEach(item => {
         const id = String(item.dishId || '').trim()
         const name = String(item.name || '').trim() || '未命名'
         if (id && seenIds[id]) {
@@ -2907,12 +2940,12 @@ export async function getKitchenReport(
     }))
   const dishMap: Record<string, any> = {}
   active.forEach(order => {
-    order.items.forEach(item => {
+    statOrderItems(order).forEach(item => {
       const name = item.name || '未命名'
       if (!dishMap[name]) {
         dishMap[name] = { name, qty: 0, revenue: 0 }
       }
-      const qty = Number(item.qty || 0)
+      const qty = statItemQty(item)
       dishMap[name].qty += qty
       dishMap[name].revenue += Number(item.price || 0) * qty
     })
@@ -2957,14 +2990,14 @@ export async function getKitchenReport(
   let costRevenue = 0
   let costTotal = 0
   active.forEach(order => {
-    order.items.forEach(item => {
+    statOrderItems(order).forEach(item => {
       const rawCost =
         item.cost !== undefined ? Number(item.cost) : costByName[item.name]
       const unitCost = isFinite(rawCost) ? rawCost : 0
       if (unitCost <= 0) {
         return
       }
-      const qty = Number(item.qty || 0)
+      const qty = statItemQty(item)
       costQty += qty
       costRevenue += Number(item.price || 0) * qty
       costTotal += unitCost * qty
@@ -2984,9 +3017,9 @@ export async function getKitchenReport(
   const rowCostQty: Record<string, number> = {}
   const rowCost: Record<string, number> = {}
   active.forEach(order => {
-    order.items.forEach(item => {
+    statOrderItems(order).forEach(item => {
       const name = item.name || '未命名'
-      const qty = Number(item.qty || 0)
+      const qty = statItemQty(item)
       rowQty[name] = (rowQty[name] || 0) + qty
       const rawCost =
         item.cost !== undefined ? Number(item.cost) : costByName[name]
@@ -3033,7 +3066,7 @@ export async function getKitchenReport(
         b.revenue - a.revenue ||
         a.name.localeCompare(b.name)
     )
-  const rated = active.filter(order => Number(order.rating) > 0)
+  const rated = active.filter(statRated)
   const avgRating = rated.length
     ? Number(
         (
@@ -3057,7 +3090,7 @@ export async function getKitchenReport(
     : 0
   const tagMap: Record<string, number> = {}
   active.forEach(order => {
-    ;(order.ratingTags || []).forEach(tag => {
+    ;(Array.isArray(order.ratingTags) ? order.ratingTags : []).forEach(tag => {
       const name = String(tag || '')
       if (name) {
         tagMap[name] = (tagMap[name] || 0) + 1
@@ -3127,15 +3160,18 @@ export async function getMyStats(): Promise<MyStats> {
   const monthPrefix = todayKey.slice(0, 7)
   // 与干饭足迹同口径：按用餐日期归月
   const effectiveDate = (order: any) =>
-    order.scheduledDate || dateInputString(new Date(order.createdAt))
+    typeof order.scheduledDate === 'string' && order.scheduledDate
+      ? order.scheduledDate
+      : dateInputString(new Date(order.createdAt))
   const monthly = valid.filter(order => {
     const date = effectiveDate(order)
     return date.slice(0, 7) === monthPrefix && date <= todayKey
   })
   const dishCount: Record<string, number> = {}
   monthly.forEach(order => {
-    order.items.forEach(item => {
-      dishCount[item.name] = (dishCount[item.name] || 0) + item.qty
+    statOrderItems(order).forEach(item => {
+      dishCount[item.name] =
+        (dishCount[item.name] || 0) + statItemQty(item)
     })
   })
   const favorite =
@@ -3158,9 +3194,9 @@ export async function getMyStats(): Promise<MyStats> {
   })
   const weekDishCount: Record<string, number> = {}
   weekly.forEach(order => {
-    order.items.forEach(item => {
+    statOrderItems(order).forEach(item => {
       weekDishCount[item.name] =
-        (weekDishCount[item.name] || 0) + item.qty
+        (weekDishCount[item.name] || 0) + statItemQty(item)
     })
   })
   const weekFavorite =
@@ -3534,6 +3570,13 @@ function chinaDateKey(ts: number): string {
   const month = String(d.getUTCMonth() + 1).padStart(2, '0')
   const day = String(d.getUTCDate()).padStart(2, '0')
   return `${d.getUTCFullYear()}-${month}-${day}`
+}
+
+// 北京时间当天 0 点的时间戳（北京无夏令时，固定 +8 即可）
+function chinaDayStart(ts: number): number {
+  const DAY = 24 * 60 * 60 * 1000
+  const shifted = ts + 8 * 60 * 60 * 1000
+  return shifted - (shifted % DAY) - 8 * 60 * 60 * 1000
 }
 
 function normalizeSpecialDate(value: any): string {
