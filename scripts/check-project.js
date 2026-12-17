@@ -875,6 +875,29 @@ for (const file of wxssFiles) {
   }
 }
 
+// 8.21 本地存储键一致性：wx.getStorageSync / setStorageSync / removeStorageSync（含异步版
+//      wx.getStorage / setStorage / removeStorage 的 key）的键必须静态可确定——字符串字面量、
+//      同文件字符串常量，或外层命名函数参数（沿同文件调用点回溯，支持参数透传）；键名统一
+//      kfl_ 前缀小写下划线（历史遗留键白名单豁免）。跨文件：读取的键全项目必须有人写入、
+//      写入的键必须有人读取、同一个键不被不同常量名重复绑定、*_KEY 常量不冲突不闲置。
+//      键拼错时小程序不报任何错，只是静默读不到数据或写到别的槽位。
+const storageRefs = require('./storage-refs')
+const storageEntries = []
+for (const file of files.filter(f => f.endsWith('.ts'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const analysis = storageRefs.analyzeStorageSource(
+    fs.readFileSync(file, 'utf8')
+  )
+  for (const problem of analysis.problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  storageEntries.push({ rel, analysis })
+}
+for (const problem of storageRefs.checkStorageRepoConsistency(storageEntries)
+  .problems) {
+  errors.push(problem)
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
