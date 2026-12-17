@@ -643,6 +643,79 @@ for (const problem of tabbarRefs.checkUsingComponents(componentUsages)) {
   errors.push(problem)
 }
 
+// 8.16 页面注册与生命周期配置一致性：页面 TS 必须且只能调用一次 Page({...})、
+//      组件 TS 必须且只能调用一次 Component({...})；enablePullDownRefresh 与
+//      onPullDownRefresh 必须成对出现；pages/ 下的孤儿页面报错；json 里
+//      usingComponents 登记了却未在 WXML 使用的死登记报错；USE_CLOUD 为 false 时告警。
+const pageRefs = require('./page-refs')
+for (const page of appJson.pages || []) {
+  const tsFile = path.join(ROOT, page + '.ts')
+  if (fs.existsSync(tsFile)) {
+    const tsSource = fs.readFileSync(tsFile, 'utf8')
+    for (const problem of pageRefs.checkPageRegistration(tsSource)) {
+      errors.push(`${page}.ts: ${problem}`)
+    }
+    const jsonFile = path.join(ROOT, page + '.json')
+    const pageJson = parsedJsonByFile[jsonFile] || null
+    if (pageJson) {
+      for (const problem of pageRefs.checkPullDownConfig(pageJson, tsSource)) {
+        errors.push(`${page}: ${problem}`)
+      }
+    }
+  }
+}
+const pageWxmlEntries = []
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/').replace(/\.wxml$/, '')
+  if (rel.startsWith('pages/')) {
+    pageWxmlEntries.push(rel)
+  }
+}
+for (const problem of pageRefs.findOrphanPages(pageWxmlEntries, appJson.pages || [])) {
+  errors.push(problem)
+}
+const usingEntries = []
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  if (rel === 'app.json') {
+    continue
+  }
+  const wxmlFile = file.replace(/\.json$/, '.wxml')
+  usingEntries.push({
+    rel,
+    json: parsedJsonByFile[file] || null,
+    wxml: fs.existsSync(wxmlFile) ? fs.readFileSync(wxmlFile, 'utf8') : null
+  })
+}
+for (const problem of pageRefs.findUnusedUsingComponents(usingEntries)) {
+  errors.push(problem)
+}
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  const json = parsedJsonByFile[file]
+  if (!json || json.component !== true) {
+    continue
+  }
+  const tsFile = file.replace(/\.json$/, '.ts')
+  if (!fs.existsSync(tsFile)) {
+    continue
+  }
+  const rel = path.relative(ROOT, tsFile).replace(/\\/g, '/')
+  for (const problem of pageRefs.checkComponentRegistration(
+    fs.readFileSync(tsFile, 'utf8')
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+const configTsPath = path.join(ROOT, 'config.ts')
+if (fs.existsSync(configTsPath)) {
+  const switchWarning = pageRefs.checkCloudSwitch(
+    fs.readFileSync(configTsPath, 'utf8')
+  )
+  if (switchWarning) {
+    warnings.push(switchWarning)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
