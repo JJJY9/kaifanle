@@ -84,26 +84,6 @@ button::after {
   color: #ffffff;
 }
 
-.btn-block {
-  width: 100%;
-}
-
-.tag-line {
-  display: inline-flex;
-  align-items: center;
-  padding: 4rpx 16rpx;
-  border: 3rpx solid var(--ink);
-  border-radius: 999rpx;
-  background: var(--yellow);
-  font-size: 22rpx;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.page-pad {
-  padding: 24rpx;
-}
-
 .muted {
   color: var(--ink-2);
 }

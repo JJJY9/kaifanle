@@ -206,3 +206,96 @@ test('仓库内 WXML 动态类名都能在对应 WXSS 找到定义', () => {
     })
   assert.ok(dynamicTotal > 60, `动态类名总数异常: ${dynamicTotal}`)
 })
+
+test('extractScriptClassTokens 从字符串与模板字面量里抽类名 token 并跳过非类名内容', () => {
+  const source = `
+    const a = 'card active'
+    const b = "is-open"
+    const c = \`chip \${kind} ready\`
+    // 注释里的 'comment-token' 也会被计入（宁多算不漏算）
+    const d = 123 + 456
+    const e = 'not a class!@#'
+  `
+  const tokens = wxmlClasses.extractScriptClassTokens(source)
+  for (const name of ['card', 'active', 'is-open', 'chip', 'ready']) {
+    assert.equal(tokens.has(name), true, `缺少 token: ${name}`)
+  }
+  assert.equal(tokens.has('!@#'), false)
+  assert.equal(tokens.has('not'), true)
+})
+
+test('collectWxmlClassNames 合并静态与动态类名', () => {
+  const wxml = `
+    <view class="card {{busy ? 'is-busy' : ''}}" hover-class="pressed"></view>
+  `
+  const names = wxmlClasses.collectWxmlClassNames(wxml)
+  assert.deepEqual([...names].sort(), ['card', 'is-busy', 'pressed'])
+})
+
+test('findUnusedWxssClasses 报告未使用类选择器，复合选择器只报未用部分', () => {
+  const wxss = `
+    .used { color: red; }
+    .chip-row.last { margin: 0; }
+    .used.is-on::after { content: 'x'; }
+    .dead-a, .used .dead-b { color: blue; }
+    @media (min-width: 100px) { .dead-media { color: green; } }
+  `
+  const unused = wxmlClasses.findUnusedWxssClasses(wxss, [
+    'used',
+    'chip-row',
+    'is-on'
+  ])
+  assert.deepEqual(unused, ['last', 'dead-a', 'dead-b', 'dead-media'])
+  assert.deepEqual(wxmlClasses.findUnusedWxssClasses(wxss, []).length, 7)
+})
+
+test('仓库内 WXSS 类选择器都有使用方（无死样式）且定义总量正常', () => {
+  const files = walk(path.join(ROOT, 'miniprogram'))
+  const scriptTokens = new Set<string>(TEST_HOOK_CLASSES)
+  const regression = fs.readFileSync(
+    path.join(ROOT, 'tests', 'e2e', 'mock-ui-regression.js'),
+    'utf8'
+  )
+  for (const token of wxmlClasses.extractScriptClassTokens(regression)) {
+    scriptTokens.add(token)
+  }
+  files
+    .filter((file: string) => /\.(ts|js)$/.test(file))
+    .forEach((file: string) => {
+      for (const token of wxmlClasses.extractScriptClassTokens(
+        fs.readFileSync(file, 'utf8')
+      )) {
+        scriptTokens.add(token)
+      }
+    })
+  const namesByWxml = new Map<string, Set<string>>()
+  const allNames = new Set<string>()
+  files
+    .filter((file: string) => file.endsWith('.wxml'))
+    .forEach((file: string) => {
+      const names: Set<string> = wxmlClasses.collectWxmlClassNames(
+        fs.readFileSync(file, 'utf8')
+      )
+      namesByWxml.set(file, names)
+      names.forEach((name: string) => allNames.add(name))
+    })
+  let definedTotal = 0
+  files
+    .filter((file: string) => file.endsWith('.wxss'))
+    .forEach((file: string) => {
+      const rel = path.relative(path.join(ROOT, 'miniprogram'), file).replace(
+        /\\/g,
+        '/'
+      )
+      const ownWxml = file.replace(/\.wxss$/, '.wxml')
+      const used = new Set<string>(scriptTokens)
+      const names =
+        rel === 'app.wxss' ? allNames : namesByWxml.get(ownWxml) || new Set()
+      names.forEach((name: string) => used.add(name))
+      const wxssSource = fs.readFileSync(file, 'utf8')
+      definedTotal += wxmlClasses.extractWxssClasses(wxssSource).size
+      const unused = wxmlClasses.findUnusedWxssClasses(wxssSource, used)
+      assert.deepEqual(unused, [], `${rel}: 未使用类选择器 ${unused.join(', ')}`)
+    })
+  assert.ok(definedTotal > 1000, `类选择器定义总数异常: ${definedTotal}`)
+})

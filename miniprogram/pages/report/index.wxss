@@ -313,11 +313,6 @@
   padding: 18rpx 22rpx;
 }
 
-.compare-sub {
-  color: #8C8C8C;
-  font-size: 20rpx;
-}
-
 .category-sort {
   display: flex;
   gap: 8rpx;

@@ -433,6 +433,53 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.9 反向：WXSS 里定义后从未被任何使用方引用的类选择器（死样式）报错。
+//     使用方 = 对应 WXML 的静态/动态类名（app.wxss 看全部 WXML）、全部 TS/JS 字符串
+//     里的类名 token（类名可能在脚本里拼好再 setData，宁多算不漏算）、测试钩子类名
+//     以及 mock UI 回归脚本里引用的类名。
+const scriptClassTokens = new Set(TEST_HOOK_CLASSES)
+const regressionScript = path.join(__dirname, '..', 'tests', 'e2e', 'mock-ui-regression.js')
+if (fs.existsSync(regressionScript)) {
+  for (const token of wxmlClasses.extractScriptClassTokens(
+    fs.readFileSync(regressionScript, 'utf8')
+  )) {
+    scriptClassTokens.add(token)
+  }
+}
+for (const file of files.filter(f => /\.(ts|js)$/.test(f))) {
+  for (const token of wxmlClasses.extractScriptClassTokens(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    scriptClassTokens.add(token)
+  }
+}
+const wxmlClassNamesByFile = {}
+const allWxmlClassNames = new Set()
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const names = wxmlClasses.collectWxmlClassNames(fs.readFileSync(file, 'utf8'))
+  wxmlClassNamesByFile[file] = names
+  for (const name of names) {
+    allWxmlClassNames.add(name)
+  }
+}
+for (const file of files.filter(f => f.endsWith('.wxss'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const ownWxml = file.replace(/\.wxss$/, '.wxml')
+  const used = new Set(scriptClassTokens)
+  const wxmlNames = rel === 'app.wxss'
+    ? allWxmlClassNames
+    : wxmlClassNamesByFile[ownWxml] || new Set()
+  for (const name of wxmlNames) {
+    used.add(name)
+  }
+  for (const name of wxmlClasses.findUnusedWxssClasses(
+    fs.readFileSync(file, 'utf8'),
+    used
+  )) {
+    errors.push(`${rel}: 类选择器 .${name} 定义后从未被 WXML/TS 使用（死样式）`)
+  }
+}
+
 // 8.10 WXML data-* 属性与 TS dataset 读取一致性：事件处理函数读取的 dataset.xxx
 //      必须能由绑定该处理函数的元素的 data-* 提供；每个 data-* 属性都必须被
 //      同目录 TS 读取过（拼错任一侧都会静默读到 undefined 或成为死属性）。

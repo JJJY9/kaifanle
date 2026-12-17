@@ -220,10 +220,85 @@ function checkWxmlClasses(wxml, wxssClasses, hookClasses) {
   return problems
 }
 
+// 收集一段 WXML 里会被当作类名使用的全部名字（静态类名 + 动态表达式结果分支），返回 Set。
+function collectWxmlClassNames(source) {
+  const names = new Set()
+  for (const item of extractWxmlClasses(source)) {
+    names.add(item.name)
+  }
+  for (const item of extractDynamicClassNames(source)) {
+    names.add(item.name)
+  }
+  return names
+}
+
+// 从 JS/TS 源码的字符串字面量（含模板字符串静态片段）里抽出可能作为类名使用的
+// token。反向校验（WXSS → 使用方）时宁可多算「已使用」也不能误报，
+// 所以注释与模板插值里的文本一并计入。
+function extractScriptClassTokens(source) {
+  const text = String(source || '')
+  const tokens = new Set()
+  const CLASS_TOKEN_RE = /^-?[A-Za-z_][A-Za-z0-9_-]*$/
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch !== "'" && ch !== '"' && ch !== '`') {
+      i++
+      continue
+    }
+    let j = i + 1
+    while (j < text.length) {
+      if (text[j] === '\\' && j + 1 < text.length) {
+        j += 2
+        continue
+      }
+      if (text[j] === ch) {
+        break
+      }
+      // 普通引号字符串不能跨行，遇到换行说明是误配的引号（如正则/撇号），
+      // 截断在行尾避免把后面整段源码当成字符串内容
+      if (ch !== '`' && text[j] === '\n') {
+        break
+      }
+      j++
+    }
+    if (j >= text.length) {
+      break
+    }
+    if (text[j] === ch) {
+      for (const token of text.slice(i + 1, j).split(/\s+/)) {
+        if (CLASS_TOKEN_RE.test(token)) {
+          tokens.add(token)
+        }
+      }
+      i = j + 1
+    } else {
+      i = j
+    }
+  }
+  return tokens
+}
+
+// 找出 WXSS 里定义后从未被任何使用方（WXML 静态/动态类名、TS/JS 字符串里的
+// 类名 token、测试钩子等）引用过的类选择器，按定义顺序返回类名数组。
+function findUnusedWxssClasses(wxssSource, usedClasses) {
+  const used = toSet(usedClasses)
+  const unused = []
+  for (const name of extractWxssClasses(wxssSource)) {
+    if (!used.has(name)) {
+      unused.push(name)
+    }
+  }
+  return unused
+}
+
 module.exports = {
   extractWxmlClasses,
   extractDynamicClassNames,
   extractWxssClasses,
+  extractScriptClassTokens,
+  collectWxmlClassNames,
+  findUnusedWxssClasses,
   checkWxmlClasses,
   checkDynamicClasses
 }

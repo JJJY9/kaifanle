@@ -84,10 +84,6 @@
   margin-bottom: 26rpx;
 }
 
-.chip-row.last {
-  margin-bottom: 0;
-}
-
 .addr-input {
   height: 80rpx;
   padding: 0 20rpx;
