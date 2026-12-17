@@ -1005,6 +1005,28 @@ if (fs.existsSync(apiPath) && fs.existsSync(serverPath)) {
   }
 }
 
+// 8.24 WXSS 声明属性名与枚举取值一致性：WXSS（含 WXML 内联 style）声明的属性名必须是
+//      标准 CSS 属性（含厂商前缀与 --自定义属性），display / position / flex-direction
+//      等封闭枚举属性的单关键字取值必须合法；拼错的属性名或取值会被编译器静默丢弃，
+//      样式直接失效且没有任何报错。
+const wxssDecls = require('./wxss-decls')
+for (const file of files.filter(f => f.endsWith('.wxss'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const problem of wxssDecls.checkWxssDeclarations(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const problem of wxssDecls.checkInlineStyleDeclarations(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
