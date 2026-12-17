@@ -1440,6 +1440,50 @@ const wxApiParams = require('./wx-api-params')
   }
 }
 
+// 8.38 分享配置一致性：onShareAppMessage 返回对象里的 path 必须是以 / 开头的
+//      已注册页面；path 的 query 与 onShareTimeline 的 query 里的参数键必须被
+//      目标页面 onLoad(options) 读取过；静态本地 imageUrl 文件必须存在；
+//      WXML 用了 open-type="share" 按钮的页面必须定义 onShareAppMessage。
+//      写错这些微信都不报错，只有用户点开分享卡才发现白屏或丢参。见 scripts/share-refs.js。
+const shareRefs = require('./share-refs')
+{
+  const pageKeys = (appJson.pages || []).map(p => String(p).replace(/^\/+/, ''))
+  const shareReaders = {}
+  for (const page of pageKeys) {
+    const tsFile = path.join(ROOT, page + '.ts')
+    if (fs.existsSync(tsFile)) {
+      shareReaders['/' + page] = componentRefs.extractPageReadParams(
+        fs.readFileSync(tsFile, 'utf8')
+      )
+    }
+  }
+  let shareHandlerCount = 0
+  for (const page of pageKeys) {
+    const tsFile = path.join(ROOT, page + '.ts')
+    const wxmlFile = path.join(ROOT, page + '.wxml')
+    const tsSource = fs.existsSync(tsFile) ? fs.readFileSync(tsFile, 'utf8') : ''
+    const wxmlSource = fs.existsSync(wxmlFile)
+      ? fs.readFileSync(wxmlFile, 'utf8')
+      : ''
+    shareHandlerCount += shareRefs.countShareHandlers(tsSource)
+    const problems = shareRefs.checkSharePage({
+      pageKey: page,
+      source: tsSource,
+      wxml: wxmlSource,
+      pages: pageKeys,
+      readers: shareReaders,
+      fileExists: rel => fs.existsSync(path.join(ROOT, rel))
+    })
+    for (const problem of problems) {
+      const label = problem.startsWith('WXML ') ? page + '.wxml' : page + '.ts'
+      errors.push(`${label}: ${problem}`)
+    }
+  }
+  if (shareHandlerCount === 0) {
+    warnings.push('未发现 onShareAppMessage / onShareTimeline 定义，跳过分享配置检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
