@@ -1027,6 +1027,33 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.25 WXML 内置组件属性名、事件名与枚举取值一致性：内置组件标签上的属性名必须命中
+//      全局属性 / wx: 指令白名单 / data-* / 事件绑定前缀或该组件属性白名单，绑定的事件名
+//      必须全小写字母数字且在内置事件白名单内（bindTap 这类大小写错误不触发），
+//      image.mode / input.type / picker.mode / button.open-type 等封闭枚举属性按合法值
+//      校验；拼错的属性名或事件名会被小程序静默忽略，没有任何报错。
+const wxmlAttrs = require('./wxml-attrs')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const jsonPath = file.replace(/\.wxml$/, '.json')
+  let ownComponents = {}
+  if (fs.existsSync(jsonPath)) {
+    try {
+      ownComponents =
+        JSON.parse(fs.readFileSync(jsonPath, 'utf8')).usingComponents || {}
+    } catch (e) {
+      ownComponents = {}
+    }
+  }
+  const declared = Object.assign({}, globalComponents, ownComponents)
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const problem of wxmlAttrs.checkWxmlAttributes(
+    fs.readFileSync(file, 'utf8'),
+    declared
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
