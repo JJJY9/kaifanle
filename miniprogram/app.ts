@@ -4,7 +4,8 @@ import { getWindowInfoSafe } from './utils/system'
 App({
   globalData: {
     statusBarHeight: 20,
-    pendingReorder: null as null | { meal: string; date: string }
+    pendingReorder: null as null | { meal: string; date: string },
+    pendingDate: null as null | string
   },
 
   onLaunch() {

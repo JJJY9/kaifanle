@@ -1130,6 +1130,48 @@ const cloudAuth = require('./cloud-auth')
   }
 }
 
+// 8.30 getApp() 全局数据字段一致性：页面/组件 TS 里通过 getApp() 读写
+//      app.globalData 的字段（app.globalData.X / ['X'] / 解构 / getApp().globalData.X /
+//      const gd = app.globalData 别名）必须在 app.ts 的 App({ globalData: {...} })
+//      字面量里声明过；反向 globalData 声明的字段必须至少被一处引用（死字段）。
+//      页面普遍写 `const app: any = getApp()`，tsc 不检查 any 上的字段名，拼错或
+//      改名漏改调用处时运行时静默读到 undefined。
+const appGlobal = require('./app-global')
+const ALLOW_UNUSED_GLOBAL_DATA = []
+{
+  const appTsPath = path.join(ROOT, 'app.ts')
+  if (fs.existsSync(appTsPath)) {
+    const declared = appGlobal.extractGlobalDataFields(
+      fs.readFileSync(appTsPath, 'utf8')
+    )
+    if (declared) {
+      const usedGlobalData = []
+      for (const file of files.filter(
+        f => f.endsWith('.ts') && !f.endsWith('.d.ts')
+      )) {
+        const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+        if (rel === 'app.ts') {
+          continue
+        }
+        const source = fs.readFileSync(file, 'utf8')
+        usedGlobalData.push(...appGlobal.extractGetAppFields(source))
+        for (const problem of appGlobal.checkAppGlobalRefs(source, declared)) {
+          errors.push(`${rel}: ${problem}`)
+        }
+      }
+      for (const problem of appGlobal.checkUnusedGlobalData(
+        declared,
+        usedGlobalData,
+        ALLOW_UNUSED_GLOBAL_DATA
+      )) {
+        errors.push(`app.ts: ${problem}`)
+      }
+    } else {
+      warnings.push('app.ts 未找到 globalData 对象字面量，跳过 getApp 全局字段检查')
+    }
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
