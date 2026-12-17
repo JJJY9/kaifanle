@@ -807,6 +807,21 @@ for (const file of files.filter(f => f.endsWith('.ts'))) {
   }
 }
 
+// 8.19 TS this.成员 引用一致性：页面/组件 TS 里 this.X / this?.X / this['X'] /
+//      const { a } = this 引用的成员必须在同文件 Page/Component 配置（顶层成员、
+//      Component 的 methods / lifetimes / pageLifetimes / observers 与 properties）
+//      或 this.X = 赋值里定义过，实例内置成员（setData / triggerEvent 等）放行。
+//      strict:false 下 tsc 不检查 Page/Component 的 this，拼错方法名运行时静默无效或
+//      抛 TypeError（ts-data-refs 只管 this.data.X 读取，管不到实例方法）。
+const tsMethodRefs = require('./ts-method-refs')
+for (const file of files.filter(f => f.endsWith('.ts'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  for (const problem of tsMethodRefs.checkTsMethodRefs(source)) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

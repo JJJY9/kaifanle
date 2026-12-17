@@ -353,6 +353,8 @@ function checkTsDataRefs(source) {
 }
 
 module.exports = {
+  stripComments,
+  maskStrings,
   collectDataFields,
   extractDataReads,
   checkTsDataRefs
