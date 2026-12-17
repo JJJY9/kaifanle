@@ -149,10 +149,15 @@ test('demo updateOrderStatus：拒单原因与备注/评价按码点截断，emo
 
 test('demo acceptPendingOrders：今天及更早的待接单才接，老订单缺 timeline 不抛错', async () => {
   resetStorage()
-  const today = require('../miniprogram/utils/format').dateInputString()
-  const tomorrow = require('../miniprogram/utils/format').dateInputString(
-    new Date(Date.now() + 24 * 60 * 60 * 1000)
-  )
+  // 今天/明天按北京时间算，与 demo 口径一致（UTC 时区下也不偏移）
+  const chinaDayKey = (offsetDays: number) => {
+    const d = new Date(Date.now() + 8 * 60 * 60 * 1000 + offsetDays * 24 * 60 * 60 * 1000)
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0')
+    const day = String(d.getUTCDate()).padStart(2, '0')
+    return `${d.getUTCFullYear()}-${month}-${day}`
+  }
+  const today = chinaDayKey(0)
+  const tomorrow = chinaDayKey(1)
   await seedOrders([
     makeOrder('ap-today', { scheduledDate: today, timeline: undefined }),
     makeOrder('ap-future', { scheduledDate: tomorrow }),

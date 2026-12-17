@@ -1355,11 +1355,22 @@ export async function deleteDish(id: string): Promise<{ id: string }> {
   return { id: dishId }
 }
 
+function orderCreatedTs(order: Order | null | undefined): number {
+  const ts = Number((order && order.createdAt) || 0)
+  return isFinite(ts) ? ts : 0
+}
+
+function sortOrdersDesc(orders: Order[]): Order[] {
+  return orders
+    .slice()
+    .sort((a, b) => orderCreatedTs(b) - orderCreatedTs(a))
+}
+
 export async function getOrders(): Promise<Order[]> {
   await delay(80)
-  return loadOrders()
-    .slice()
-    .sort((a, b) => b.createdAt - a.createdAt)
+  // 与云函数同口径：按 createdAt 倒序最近 50 单
+  return sortOrdersDesc(loadOrders())
+    .slice(0, 50)
     .map(order => ({ ...order }))
 }
 
@@ -1374,13 +1385,16 @@ export async function getOrdersPage(
   nextBeforeId: string
 }> {
   await delay(80)
-  const size = Math.min(50, Math.max(1, Math.floor(Number(limit) || 20) || 20))
-  const cursor = Number(before) || 0
-  const cursorId = beforeId ? String(beforeId) : ''
+  // 与云函数同口径：limit 1~50（默认 20）；before 非正数/非有限按首页；beforeId 截 64 作同毫秒二级游标
+  const rawLimit = Math.floor(Number(limit || 20))
+  const size = Math.min(50, Math.max(1, isFinite(rawLimit) ? rawLimit : 20))
+  const rawBefore = Number(before || 0)
+  const cursor = isFinite(rawBefore) && rawBefore > 0 ? rawBefore : 0
+  const cursorId = beforeId ? String(beforeId).slice(0, 64) : ''
   const rows = loadOrders()
     .slice()
     .sort((a, b) => {
-      const diff = Number(b.createdAt || 0) - Number(a.createdAt || 0)
+      const diff = orderCreatedTs(b) - orderCreatedTs(a)
       if (diff !== 0) {
         return diff
       }
@@ -1392,7 +1406,7 @@ export async function getOrdersPage(
       if (!cursor) {
         return true
       }
-      const ts = Number(order.createdAt || 0)
+      const ts = orderCreatedTs(order)
       if (ts < cursor) {
         return true
       }
@@ -1408,38 +1422,41 @@ export async function getOrdersPage(
   return {
     orders: list,
     hasMore,
-    nextBefore: last ? Number(last.createdAt || 0) : 0,
+    nextBefore: last ? orderCreatedTs(last) : 0,
     nextBeforeId: last ? String(last.id || '') : ''
   }
 }
 
 export async function getLastOrder(): Promise<Order | null> {
   await delay(60)
-  const today = dateInputString()
-  const order = loadOrders()
-    .slice()
-    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
-    .find(
-      item =>
-        item.status !== 'cancelled' &&
-        (item.scheduledDate ||
-          dateInputString(new Date(item.createdAt))) <= today
-    )
+  const today = chinaDateKey(Date.now())
+  const order = sortOrdersDesc(loadOrders()).find(item => {
+    if (!item || item.status === 'cancelled') {
+      return false
+    }
+    if (item.scheduledDate) {
+      return String(item.scheduledDate) <= today
+    }
+    const created = Number(item.createdAt)
+    return isFinite(created) && chinaDateKey(created) <= today
+  })
   return order ? { ...order } : null
 }
 
 export async function getMyActiveOrder(): Promise<Order | null> {
   await delay(60)
-  const today = dateInputString()
-  const order = loadOrders()
-    .filter(
-      item =>
-        ['pending', 'accepted', 'cooking', 'ready'].indexOf(item.status) >
-          -1 &&
-        (item.scheduledDate ||
-          dateInputString(new Date(item.createdAt))) === today
-    )
-    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0]
+  const today = chinaDateKey(Date.now())
+  const active = ['pending', 'accepted', 'cooking', 'ready']
+  const order = sortOrdersDesc(loadOrders()).find(item => {
+    if (!item || active.indexOf(item.status) === -1) {
+      return false
+    }
+    if (item.scheduledDate) {
+      return String(item.scheduledDate) === today
+    }
+    const created = Number(item.createdAt)
+    return isFinite(created) && chinaDateKey(created) === today
+  })
   return order ? { ...order } : null
 }
 
@@ -1447,6 +1464,7 @@ export async function getMyPendingReviewCount(): Promise<{ count: number }> {
   await delay(40)
   const count = loadOrders().filter(
     order =>
+      order &&
       order.status === 'completed' &&
       [1, 2, 3].indexOf(Number(order.rating)) === -1
   ).length
@@ -1454,7 +1472,11 @@ export async function getMyPendingReviewCount(): Promise<{ count: number }> {
 }
 
 export async function getAllOrders(): Promise<Order[]> {
-  return getOrders()
+  await delay(80)
+  // 与云函数同口径：管理员看全部订单按 createdAt 倒序最近 100 单
+  return sortOrdersDesc(loadOrders())
+    .slice(0, 100)
+    .map(order => ({ ...order }))
 }
 
 export async function getOrdersInRange(
@@ -1480,30 +1502,29 @@ export async function getOrdersInRange(
   if (rangeEndDayTs - rangeStartTs > 366 * 24 * 60 * 60 * 1000) {
     throw new Error('日期范围最多一年')
   }
-  return loadOrders()
-    .filter(order => {
+  return sortOrdersDesc(
+    loadOrders().filter(order => {
       const ts = Number(order.createdAt)
       if (!isFinite(ts) || ts <= 0) {
         return false
       }
-      const key = dateInputString(new Date(ts))
+      const key = chinaDateKey(ts)
       return key >= startDate && key <= endDate
     })
-    .sort((a, b) => Number(b.createdAt) - Number(a.createdAt))
-    .map(order => ({ ...order }))
+  ).map(order => ({ ...order }))
 }
 
 export async function getActiveOrders(): Promise<Order[]> {
   await delay(60)
-  return loadOrders()
-    .filter(
+  // 与云函数同口径：未完成订单按 createdAt 倒序最多 50 单
+  return sortOrdersDesc(
+    loadOrders().filter(
       order =>
-        order.status === 'pending' ||
-        order.status === 'accepted' ||
-        order.status === 'cooking' ||
-        order.status === 'ready'
+        order &&
+        ['pending', 'accepted', 'cooking', 'ready'].indexOf(order.status) > -1
     )
-    .sort((a, b) => b.createdAt - a.createdAt)
+  )
+    .slice(0, 50)
     .map(order => ({ ...order }))
 }
 
@@ -1512,13 +1533,17 @@ export async function acceptPendingOrders(): Promise<{
   total: number
 }> {
   await delay(100)
-  const today = dateInputString()
-  const targets = loadOrders().filter(
-    order =>
-      order.status === 'pending' &&
-      (order.scheduledDate ||
-        dateInputString(new Date(order.createdAt))) <= today
-  )
+  const today = chinaDateKey(Date.now())
+  const targets = loadOrders().filter(order => {
+    if (!order || order.status !== 'pending') {
+      return false
+    }
+    if (order.scheduledDate) {
+      return String(order.scheduledDate) <= today
+    }
+    const created = Number(order.createdAt)
+    return isFinite(created) && chinaDateKey(created) <= today
+  })
   targets.forEach(order => {
     order.status = 'accepted'
     order.timeline = (Array.isArray(order.timeline) ? order.timeline : []).concat([
@@ -1535,9 +1560,13 @@ export async function acceptPendingOrders(): Promise<{
 
 export async function getOrder(id: string): Promise<Order | null> {
   await delay(60)
+  // 与云函数同口径：缺 ID / 订单不存在都抛错
+  if (!id) {
+    throw new Error('缺少订单 ID')
+  }
   const order = loadOrders().find(item => item.id === id)
   if (!order) {
-    return null
+    throw new Error('订单不存在')
   }
   if (Number(order.adminUnread)) {
     order.adminUnread = 0
@@ -2745,13 +2774,20 @@ export async function getStats(): Promise<StoreStats> {
 
 export async function getKitchenStatus(): Promise<KitchenStatus> {
   await delay(40)
-  const today = dateInputString()
-  const active = loadOrders().filter(
-    order =>
-      ['pending', 'accepted', 'cooking'].indexOf(order.status) > -1 &&
-      (order.scheduledDate ||
-        dateInputString(new Date(order.createdAt))) === today
-  ).length
+  const today = chinaDateKey(Date.now())
+  const active = loadOrders().filter(order => {
+    if (
+      !order ||
+      ['pending', 'accepted', 'cooking'].indexOf(order.status) === -1
+    ) {
+      return false
+    }
+    if (order.scheduledDate) {
+      return String(order.scheduledDate) === today
+    }
+    const created = Number(order.createdAt)
+    return isFinite(created) && chinaDateKey(created) === today
+  }).length
   return { active, busy: active > 0 }
 }
 
@@ -2873,7 +2909,12 @@ export async function getStockLogs(
   limit = 10
 ): Promise<StockLog[]> {
   await delay(40)
-  const size = Math.min(50, Math.max(1, Number(limit) || 10))
+  // 与云函数同口径：limit 非法/非正（含负数、Infinity）回落 10，上限 50
+  const rawLimit = Number(limit)
+  const size =
+    isFinite(rawLimit) && rawLimit > 0
+      ? Math.max(1, Math.min(50, Math.floor(rawLimit)))
+      : 10
   return stockLogs
     .filter(log => !dishId || log.dishId === dishId)
     .slice(0, size)
@@ -3568,7 +3609,10 @@ export async function exportData(): Promise<BackupData> {
   ])
   const menuMap = loadMenus()
   const menus = Object.keys(menuMap).map(key => menuMap[key])
-  const orders = loadOrders().slice(0, 200)
+  // 与云函数同口径：订单按 createdAt 倒序取最近 200 单
+  const orders = sortOrdersDesc(loadOrders())
+    .slice(0, 200)
+    .map(order => ({ ...order }))
   return {
     exportedAt: Date.now(),
     version: '1.0',
@@ -3763,10 +3807,11 @@ export async function getMySpecialDays(
   windowDays?: number
 ): Promise<SpecialDays> {
   await delay(60)
-  const days =
-    Number(windowDays) > 0
-      ? Math.max(1, Math.min(30, Math.round(Number(windowDays))))
-      : 4
+  // 与云函数同口径：非法/0 回落 4，负数夹到 1，上限 30
+  const days = Math.min(
+    30,
+    Math.max(1, Math.round(Number(windowDays) || 4))
+  )
   return collectDemoSpecialDays(days)
 }
 
