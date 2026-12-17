@@ -15,11 +15,10 @@ Component({
     ]
   },
 
-  _unsub: null as null | (() => void),
-
   lifetimes: {
     attached() {
-      this._unsub = cart.subscribe(lines => {
+      // Component 顶层自定义字段会被框架忽略，运行时实例字段用 this as any 挂载
+      ;(this as any)._unsub = cart.subscribe(lines => {
         const count = countActiveCartLines(lines, dateInputString())
         if (count !== this.data.cartCount) {
           this.setData({ cartCount: count })
@@ -27,9 +26,10 @@ Component({
       })
     },
     detached() {
-      if (this._unsub) {
-        this._unsub()
-        this._unsub = null
+      const self = this as any
+      if (self._unsub) {
+        self._unsub()
+        self._unsub = null
       }
     }
   },

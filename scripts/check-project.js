@@ -1087,6 +1087,30 @@ for (const file of files.filter(f => /\.(ts|js)$/.test(f))) {
   }
 }
 
+// 8.28 Page / Component / App 配置结构：Component 顶层字段与 lifetimes / pageLifetimes /
+//      options 键白名单、properties.type 内置构造器、observers 监听名必须来自
+//      properties/data、properties 与 data 不重名；Page/App 禁止 Component 专属容器键
+//      与生命周期大小写错误；配置对象（含嵌套容器）内重复键报错——这些写错都会被
+//      小程序静默忽略、运行时不报错。
+const componentConfig = require('./component-config')
+for (const file of files.filter(f => f.endsWith('.ts'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  let problems = []
+  if (rel === 'app.ts') {
+    problems = componentConfig.checkAppConfig(source)
+  } else if (rel.startsWith('pages/')) {
+    problems = componentConfig.checkPageConfig(source)
+  } else if (rel.startsWith('components/') || rel.startsWith('custom-tab-bar/')) {
+    problems = componentConfig.checkComponentConfig(source)
+  } else {
+    continue
+  }
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
