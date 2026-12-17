@@ -1484,6 +1484,46 @@ const shareRefs = require('./share-refs')
   }
 }
 
+// 8.39 测试清单与 npm test 入口一致性：每轮新增的 tests/**/*.test.ts 必须接入
+//      package.json 的 test 脚本（node --test .test-build/tests/xxx.test.js），且被
+//      tsconfig.test.json 的 include 覆盖——漏加或写错时 npm test / CI 不报错，新测试
+//      只是静默不跑；反向也查 test 脚本里找不到源测试文件的孤儿条目与重复条目。
+//      见 scripts/test-manifest.js。
+const testManifest = require('./test-manifest')
+{
+  const pkgFile = path.join(PROJECT_ROOT, 'package.json')
+  const tsconfigTestFile = path.join(PROJECT_ROOT, 'tsconfig.test.json')
+  if (fs.existsSync(pkgFile) && fs.existsSync(tsconfigTestFile)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'))
+    const tsconfigTest = JSON.parse(fs.readFileSync(tsconfigTestFile, 'utf8'))
+    const testDir = path.join(PROJECT_ROOT, 'tests')
+    const testFiles = []
+    const walkTests = (dir, relBase) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        const rel = relBase ? relBase + '/' + entry.name : entry.name
+        if (entry.isDirectory()) {
+          walkTests(full, rel)
+        } else if (entry.name.endsWith('.test.ts')) {
+          testFiles.push(rel)
+        }
+      }
+    }
+    if (fs.existsSync(testDir)) {
+      walkTests(testDir, 'tests')
+    }
+    for (const problem of testManifest.checkTestManifest({
+      testFiles,
+      testScript: String((pkg.scripts && pkg.scripts.test) || ''),
+      tsconfigTest
+    })) {
+      errors.push(`package.json: ${problem}`)
+    }
+  } else {
+    warnings.push('缺少 package.json / tsconfig.test.json，跳过测试清单一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
