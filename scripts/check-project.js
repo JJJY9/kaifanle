@@ -980,6 +980,31 @@ for (const file of files.filter(f => f.endsWith('.json'))) {
   }
 }
 
+// 8.23 客户端 callApi payload 与服务端处理函数读取一致性：route case 调用的处理
+//      函数对 payload 参数的字段读取（payload.x / payload['x'] / 解构 / 透传给同文件
+//      顶层函数）必须是客户端静态调用点传过的字段；客户端静态调用点传的字段也必须
+//      是处理函数读取过的（createOrder.amount 等服务端故意忽略的字段白名单豁免）。
+//      两侧字段名拼错时运行时都是静默 undefined / 被忽略，不报任何错。
+const cloudPayload = require('./cloud-payload')
+const typesPath = path.join(
+  __dirname,
+  '..',
+  'miniprogram',
+  'services',
+  'types.ts'
+)
+if (fs.existsSync(apiPath) && fs.existsSync(serverPath)) {
+  for (const problem of cloudPayload.checkPayloadConsistency({
+    apiSource: fs.readFileSync(apiPath, 'utf8'),
+    indexSource: fs.readFileSync(serverPath, 'utf8'),
+    typesSource: fs.existsSync(typesPath)
+      ? fs.readFileSync(typesPath, 'utf8')
+      : ''
+  })) {
+    errors.push(problem)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
