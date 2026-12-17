@@ -30,6 +30,7 @@ import {
   buildKitchenDishView,
   buildKitchenOrderView,
   buildKitchenPrep,
+  categorySheetPage,
   decorateKitchenSpecialDays,
   isKitchenDishFilterKey,
   kitchenHistorySearchText,
@@ -1625,16 +1626,28 @@ Page({
       wx.showToast({ title: '分类还没加载好', icon: 'none' })
       return
     }
-    let index = -1
-    try {
-      const sheet: any = await wx.showActionSheet({
-        itemList: categories.map(category => String(category.name || category.id))
-      })
-      index = Number(sheet && sheet.tapIndex)
-    } catch (e) {
-      return
+    let category: any = null
+    let offset = 0
+    const names = categories.map(item => String(item.name || item.id))
+    while (true) {
+      const page = categorySheetPage(names, offset)
+      let index = -1
+      try {
+        const sheet: any = await wx.showActionSheet({ itemList: page.items })
+        index = Number(sheet && sheet.tapIndex)
+      } catch (e) {
+        return
+      }
+      if (!Number.isInteger(index) || index < 0 || index >= page.items.length) {
+        return
+      }
+      if (page.hasMore && index === page.items.length - 1) {
+        offset = page.nextOffset
+        continue
+      }
+      category = categories[offset + index]
+      break
     }
-    const category = index >= 0 && index < categories.length ? categories[index] : null
     if (!category) {
       return
     }

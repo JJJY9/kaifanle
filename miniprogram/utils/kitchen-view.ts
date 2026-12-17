@@ -524,3 +524,35 @@ export function buildKitchenDishView(
     ]
   }
 }
+
+// 微信 wx.showActionSheet 的 itemList 最多 6 项，超出时整个调用直接失败。
+// 分类数量没有上限，按页切分：本页放不下时最后一项让位给「更多分类」。
+export const ACTION_SHEET_MAX_ITEMS = 6
+export const CATEGORY_SHEET_MORE_TEXT = '更多分类'
+
+export function categorySheetPage(
+  namesInput: any,
+  offsetInput: any
+): { items: string[]; nextOffset: number; hasMore: boolean } {
+  const names = (Array.isArray(namesInput) ? namesInput : []).map(item =>
+    String(item === null || item === undefined ? '' : item)
+  )
+  const offset = Math.min(
+    Math.max(0, Math.floor(Number(offsetInput) || 0)),
+    names.length
+  )
+  const remaining = names.length - offset
+  if (remaining <= ACTION_SHEET_MAX_ITEMS) {
+    return {
+      items: names.slice(offset),
+      nextOffset: names.length,
+      hasMore: false
+    }
+  }
+  const take = ACTION_SHEET_MAX_ITEMS - 1
+  return {
+    items: names.slice(offset, offset + take).concat(CATEGORY_SHEET_MORE_TEXT),
+    nextOffset: offset + take,
+    hasMore: true
+  }
+}

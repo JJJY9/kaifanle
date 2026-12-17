@@ -1,9 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  ACTION_SHEET_MAX_ITEMS,
   buildKitchenDishView,
   buildKitchenOrderView,
   buildKitchenPrep,
+  CATEGORY_SHEET_MORE_TEXT,
+  categorySheetPage,
   decorateKitchenSpecialDays,
   isKitchenDishFilterKey,
   kitchenHistorySearchText,
@@ -496,4 +499,66 @@ test('buildKitchenOrderView：留言预览按码点截断，16 个 emoji 不算�
     today
   )
   assert.equal(longEmoji.lastMessageText, `掌勺人：${emoji.repeat(30)}…`)
+})
+
+test('categorySheetPage：wx.showActionSheet itemList 最多 6 项，分类超量时分页', () => {
+  const six = ['主食', '小炒', '汤羹', '饮品', '甜品', '凉菜']
+  // 恰好 6 项：整页展示，无需「更多分类」
+  const full = categorySheetPage(six, 0)
+  assert.deepEqual(full.items, six)
+  assert.equal(full.hasMore, false)
+  assert.equal(full.nextOffset, six.length)
+
+  // 7 项：第一页 5 个分类 + 「更多分类」，第二页剩 2 个
+  const seven = six.concat('早餐')
+  const p1 = categorySheetPage(seven, 0)
+  assert.equal(p1.items.length, ACTION_SHEET_MAX_ITEMS)
+  assert.equal(p1.items[p1.items.length - 1], CATEGORY_SHEET_MORE_TEXT)
+  assert.equal(p1.hasMore, true)
+  assert.equal(p1.nextOffset, 5)
+  const p2 = categorySheetPage(seven, p1.nextOffset)
+  assert.deepEqual(p2.items, ['凉菜', '早餐'])
+  assert.equal(p2.hasMore, false)
+  assert.equal(p2.nextOffset, seven.length)
+
+  // 11 项：翻页后剩余恰好 6 项，收尾不出现「更多分类」
+  const eleven = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k']
+  const e1 = categorySheetPage(eleven, 0)
+  assert.equal(e1.items.length, 6)
+  assert.equal(e1.hasMore, true)
+  const e2 = categorySheetPage(eleven, e1.nextOffset)
+  assert.deepEqual(e2.items, ['f', 'g', 'h', 'i', 'j', 'k'])
+  assert.equal(e2.hasMore, false)
+
+  // 12 项：需要三页，所有分类都能被选到且每页不超 6 项
+  const twelve = eleven.concat('l')
+  const seen: string[] = []
+  let offset = 0
+  for (let guard = 0; guard < 10; guard++) {
+    const page = categorySheetPage(twelve, offset)
+    assert.ok(page.items.length <= ACTION_SHEET_MAX_ITEMS)
+    if (page.hasMore) {
+      page.items.slice(0, -1).forEach(name => seen.push(name))
+      offset = page.nextOffset
+    } else {
+      page.items.forEach(name => seen.push(name))
+      break
+    }
+  }
+  assert.deepEqual(seen, twelve)
+
+  // 容错：非数组、空值、越界偏移、畸形条目
+  assert.deepEqual(categorySheetPage(null, 0), {
+    items: [],
+    nextOffset: 0,
+    hasMore: false
+  })
+  assert.deepEqual(categorySheetPage([null, 'x', undefined], NaN).items, [
+    '',
+    'x',
+    ''
+  ])
+  const beyond = categorySheetPage(six, 99)
+  assert.deepEqual(beyond.items, [])
+  assert.equal(beyond.nextOffset, six.length)
 })
