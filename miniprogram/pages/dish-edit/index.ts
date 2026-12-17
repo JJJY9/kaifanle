@@ -1,7 +1,7 @@
 import type { Category, MealId } from '../../services/types'
 import { getCategories, getDish, getDishSales, getStockLogs, saveDish, deleteDish } from '../../services/api'
 import { MEALS } from '../../utils/constants'
-import { backAfter } from '../../utils/nav'
+import { backAfter, navRedirect } from '../../utils/nav'
 import { prepareImageForUpload } from '../../utils/image'
 import { USE_CLOUD } from '../../config'
 import {
@@ -557,9 +557,7 @@ Page({
     ) {
       return
     }
-    wx.redirectTo({
-      url: `/pages/dish-edit/index?copyFrom=${this.data.id}`
-    })
+    navRedirect(`/pages/dish-edit/index?copyFrom=${this.data.id}`)
   },
 
   async onDelete() {

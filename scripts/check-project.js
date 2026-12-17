@@ -1637,6 +1637,26 @@ const queryEncoding = require('./query-encoding')
   }
 }
 
+// 8.45 redirectTo 失败兜底一致性：wx.redirectTo 失败（页面路径异常、webview 数
+//      超限等）时同样没有任何反应——每个 wx.redirectTo({...}) 必须带内联 fail
+//      回调且回调体里有兜底动作（reLaunch / switchTab / navigateTo / toast，仓内
+//      统一用 utils/nav.ts 的 navRedirect：失败改用 reLaunch 再失败 toast）。
+//      见 scripts/nav-refs.js。
+{
+  let redirectToCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    redirectToCallCount += navRefs.countRedirectToCalls(tsSource)
+    for (const problem of navRefs.checkRedirectToFallback(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (redirectToCallCount === 0) {
+    warnings.push('未发现 wx.redirectTo 调用，跳过替换跳转兜底检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

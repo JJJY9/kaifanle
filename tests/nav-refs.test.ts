@@ -226,7 +226,8 @@ test('仓库内全部 TS 的 wx.navigateTo 都带页面栈满兜底', () => {
       `${path.relative(ROOT, file)}: ${problems.join('; ')}`
     )
   })
-  assert.ok(total >= 8, `wx.navigateTo 调用数量异常: ${total}`)
+  // 目前仅 utils/nav.ts 的 navTo 与 pages/recipe 的 onEdit 直接写 wx.navigateTo
+  assert.ok(total >= 2, `wx.navigateTo 调用数量异常: ${total}`)
 })
 
 test('checkNavigateBackFallback 要求 wx.navigateBack 带 fail 回调', () => {
@@ -288,4 +289,118 @@ test('仓库内全部 TS 的 wx.navigateBack 都带无上一页兜底', () => {
   })
   // 目前仅 utils/nav.ts 的 navBack 与 pages/recipe 的删除提示用 fail 兜底
   assert.ok(total >= 2, `wx.navigateBack 调用数量异常: ${total}`)
+})
+
+test('extractNavCalls 收录 navRedirect 字面量并按 redirectTo 规则校验 tabBar 页', () => {
+  const source = `
+    navRedirect('/pages/recipe/index?id=1')
+    navRedirect(url)
+    // navRedirect('/pages/home/index')
+    this.navRedirect('/pages/orders/index')
+  `
+  assert.deepEqual(navRefs.extractNavCalls(source), [
+    { method: 'redirectTo', url: '/pages/recipe/index?id=1', hasQuery: true }
+  ])
+  const tabs = ['pages/home/index', 'pages/orders/index']
+  const tab = navRefs.checkNavCalls(`navRedirect('/pages/orders/index')`, tabs)
+  assert.equal(tab.length, 1)
+  assert.ok(tab[0].indexOf('redirectTo') > -1)
+  assert.deepEqual(
+    navRefs.checkNavCalls(`navRedirect('/pages/recipe/index')`, tabs),
+    []
+  )
+})
+
+test('checkNavigateToFallback 接受 fail 里调用 navRedirect 作为兜底', () => {
+  assert.deepEqual(
+    navRefs.checkNavigateToFallback(
+      `wx.navigateTo({ url, fail: () => navRedirect(url) })`
+    ),
+    []
+  )
+  // 仅名字里带 navRedirect 的方法调用（this.navRedirect）不算兜底
+  const method = navRefs.checkNavigateToFallback(
+    `wx.navigateTo({ url, fail: () => this.navRedirect(url) })`
+  )
+  assert.equal(method.length, 1)
+})
+
+test('checkRedirectToFallback 要求 wx.redirectTo 带内联 fail 且回调体有兜底动作', () => {
+  // 裸调用报错
+  const missing = navRefs.checkRedirectToFallback(
+    `wx.redirectTo({ url: '/pages/order-detail/index?id=1' })`
+  )
+  assert.equal(missing.length, 1)
+  assert.ok(missing[0].indexOf('第 1 行') > -1)
+  assert.ok(missing[0].indexOf('没有内联 fail 回调') > -1)
+  // 动态 fail 引用静态看不到兜底，按缺失报错
+  const dynamicFail = navRefs.checkRedirectToFallback(
+    `wx.redirectTo({ url, fail: this.onFail })`
+  )
+  assert.equal(dynamicFail.length, 1)
+  // fail 回调为空或只有赋值不算兜底
+  const emptyFail = navRefs.checkRedirectToFallback(
+    `wx.redirectTo({ url, fail: () => {} })`
+  )
+  assert.equal(emptyFail.length, 1)
+  assert.ok(emptyFail[0].indexOf('没有兜底动作') > -1)
+  const flagFail = navRefs.checkRedirectToFallback(
+    `wx.redirectTo({ url, fail: () => { this._flag = false } })`
+  )
+  assert.equal(flagFail.length, 1)
+  // 注释/字符串里的兜底动作不算
+  const fake = navRefs.checkRedirectToFallback(
+    `wx.redirectTo({ url, fail: () => { /* wx.reLaunch({ url }) */ } })`
+  )
+  assert.equal(fake.length, 1)
+  // 多行对象也能定位行号
+  const multi = navRefs.checkRedirectToFallback(
+    `const a = 1\nwx.redirectTo({\n  url\n})`
+  )
+  assert.equal(multi.length, 1)
+  assert.ok(multi[0].indexOf('第 2 行') > -1)
+  // 内联 fail 带 reLaunch / switchTab / showToast 兜底通过
+  assert.deepEqual(
+    navRefs.checkRedirectToFallback(
+      `wx.redirectTo({
+        url,
+        fail: () => {
+          wx.reLaunch({
+            url,
+            fail: () => {
+              wx.showToast({ title: '页面打开失败', icon: 'none' })
+            }
+          })
+        }
+      })`
+    ),
+    []
+  )
+  assert.deepEqual(
+    navRefs.checkRedirectToFallback(
+      `wx.redirectTo({ url, fail: () => wx.switchTab({ url: '/pages/home/index' }) })`
+    ),
+    []
+  )
+  // 非对象字面量参数（wx.redirectTo(opts)）跳过
+  assert.deepEqual(navRefs.checkRedirectToFallback(`wx.redirectTo(opts)`), [])
+})
+
+test('仓库内全部 TS 的 wx.redirectTo 都带失败兜底', () => {
+  const files = walk(path.join(ROOT, 'miniprogram')).filter(
+    (file: string) => file.endsWith('.ts') && !file.endsWith('.d.ts')
+  )
+  let total = 0
+  files.forEach((file: string) => {
+    const source = fs.readFileSync(file, 'utf8')
+    total += navRefs.countRedirectToCalls(source)
+    const problems = navRefs.checkRedirectToFallback(source)
+    assert.deepEqual(
+      problems,
+      [],
+      `${path.relative(ROOT, file)}: ${problems.join('; ')}`
+    )
+  })
+  // 直接 wx.redirectTo 只在 utils/nav.ts 的 navRedirect 里出现，其余走封装
+  assert.ok(total >= 1, `wx.redirectTo 调用数量异常: ${total}`)
 })

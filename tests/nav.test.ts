@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { backAfter, navBack, navTo } from '../miniprogram/utils/nav'
+import { backAfter, navBack, navRedirect, navTo } from '../miniprogram/utils/nav'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -116,7 +116,7 @@ test('navBack 只有一页（分享/编译直达）时直接回首页 tab', () =
   ])
 })
 
-test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败给出提示', () => {
+test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败 reLaunch 兜底，仍失败给出提示', () => {
   const calls: Array<{ api: string; arg: any }> = []
   ;(globalThis as any).wx = {
     navigateTo(arg: any) {
@@ -124,6 +124,9 @@ test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败给出
     },
     redirectTo(arg: any) {
       calls.push({ api: 'redirectTo', arg })
+    },
+    reLaunch(arg: any) {
+      calls.push({ api: 'reLaunch', arg })
     },
     showToast(arg: any) {
       calls.push({ api: 'showToast', arg })
@@ -142,8 +145,47 @@ test('navTo 正常走 navigateTo，失败时 redirectTo 兜底，再失败给出
   assert.equal(calls[1].arg.url, '/pages/cart/index?from=1')
   assert.equal(typeof calls[1].arg.fail, 'function')
 
-  // redirectTo 也失败 → 提示用户，不再继续跳转
+  // redirectTo 也失败 → reLaunch 同 url 再试一次
   calls[1].arg.fail({ errMsg: 'redirectTo:fail' })
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].api, 'reLaunch')
+  assert.equal(calls[2].arg.url, '/pages/cart/index?from=1')
+  assert.equal(typeof calls[2].arg.fail, 'function')
+
+  // reLaunch 仍失败 → 提示用户，不再继续跳转
+  calls[2].arg.fail({ errMsg: 'reLaunch:fail' })
+  assert.equal(calls.length, 4)
+  assert.equal(calls[3].api, 'showToast')
+  assert.equal(calls[3].arg.title, '页面打开失败')
+  assert.equal(calls[3].arg.icon, 'none')
+})
+
+test('navRedirect 正常走 redirectTo，失败时 reLaunch 兜底，再失败给出提示', () => {
+  const calls: Array<{ api: string; arg: any }> = []
+  ;(globalThis as any).wx = {
+    redirectTo(arg: any) {
+      calls.push({ api: 'redirectTo', arg })
+    },
+    reLaunch(arg: any) {
+      calls.push({ api: 'reLaunch', arg })
+    },
+    showToast(arg: any) {
+      calls.push({ api: 'showToast', arg })
+    }
+  }
+  navRedirect('/pages/order-detail/index?id=9')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].api, 'redirectTo')
+  assert.equal(calls[0].arg.url, '/pages/order-detail/index?id=9')
+  assert.equal(typeof calls[0].arg.fail, 'function')
+
+  calls[0].arg.fail({ errMsg: 'redirectTo:fail' })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].api, 'reLaunch')
+  assert.equal(calls[1].arg.url, '/pages/order-detail/index?id=9')
+  assert.equal(typeof calls[1].arg.fail, 'function')
+
+  calls[1].arg.fail({ errMsg: 'reLaunch:fail' })
   assert.equal(calls.length, 3)
   assert.equal(calls[2].api, 'showToast')
   assert.equal(calls[2].arg.title, '页面打开失败')

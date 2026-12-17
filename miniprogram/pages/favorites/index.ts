@@ -6,6 +6,7 @@ import { formatDate } from '../../utils/format'
 import { saveImageToAlbum } from '../../utils/save-image'
 import { fitTextByWidth } from '../../utils/canvas-text'
 import { getPixelRatio } from '../../utils/system'
+import { navTo } from '../../utils/nav'
 
 const POSTER_THEMES = [
   { name: '樱花粉', header: '#FF5C8A', row: '#FFF7DA', accent: '#FF6B35' },
@@ -345,7 +346,7 @@ Page({
     const id = e.currentTarget.dataset.id
     if (id) {
       const url = '/pages/recipe/index?id=' + id
-      wx.navigateTo({ url, fail: () => wx.redirectTo({ url }) })
+      navTo(url)
     }
   },
 
@@ -380,7 +381,7 @@ Page({
     }
     this._lastRandomId = pick.id
     const url = '/pages/recipe/index?id=' + pick.id
-    wx.navigateTo({ url, fail: () => wx.redirectTo({ url }) })
+    navTo(url)
   },
 
   onCopyList() {

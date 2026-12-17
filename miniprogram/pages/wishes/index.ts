@@ -8,6 +8,7 @@ import {
 } from '../../services/api'
 import { normalizePlanDate } from '../../utils/wish-date'
 import { buildWishView, filterWishView } from '../../utils/wish-view'
+import { navTo } from '../../utils/nav'
 
 const REPLY_PHRASES = ['收到，安排上', '周末给你做', '再等等我']
 
@@ -315,12 +316,7 @@ Page({
       return
     }
     const url = '/pages/dish-edit/index?name=' + encodeURIComponent(name)
-    wx.navigateTo({
-      url,
-      fail: () => {
-        wx.redirectTo({ url })
-      }
-    })
+    navTo(url)
   },
 
   async onReply(e: any) {

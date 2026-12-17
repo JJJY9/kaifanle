@@ -24,6 +24,7 @@ import {
   parseReportHealthFilter,
   ReportBarView
 } from '../../utils/report-view'
+import { navTo } from '../../utils/nav'
 
 // 同一前缀的旧导出文件在生成新文件前清掉，避免本地用户目录越积越多
 function cleanOldExportFiles(prefix: string) {
@@ -47,17 +48,7 @@ function cleanOldExportFiles(prefix: string) {
 
 // 栈满等 navigateTo 失败时改用 redirectTo 打开，避免点击无反应
 function openPage(url: string) {
-  wx.navigateTo({
-    url,
-    fail: () => {
-      wx.redirectTo({
-        url,
-        fail: () => {
-          wx.showToast({ title: '页面打开失败', icon: 'none' })
-        }
-      })
-    }
-  })
+  navTo(url)
 }
 
 Page({

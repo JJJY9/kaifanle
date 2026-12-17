@@ -18,6 +18,7 @@ import {
   recipeOrderTarget
 } from '../../utils/order-rules'
 import { getPixelRatio } from '../../utils/system'
+import { navRedirect, navTo } from '../../utils/nav'
 
 const STEP_PROGRESS_KEY = 'kfl_recipe_steps_v1'
 const INGREDIENT_PROGRESS_KEY = 'kfl_recipe_ingredients_v1'
@@ -573,12 +574,7 @@ Page({
     if (!id) {
       return
     }
-    wx.navigateTo({
-      url: `/pages/recipe/index?id=${id}`,
-      fail: () => {
-        wx.redirectTo({ url: `/pages/recipe/index?id=${id}` })
-      }
-    })
+    navTo(`/pages/recipe/index?id=${id}`)
   },
 
   onEdit() {
@@ -590,12 +586,7 @@ Page({
         url,
         fail: () => {
           this._reloadOnShow = false
-          wx.redirectTo({
-            url,
-            fail: () => {
-              wx.showToast({ title: '页面打开失败', icon: 'none' })
-            }
-          })
+          navRedirect(url)
         }
       })
     }

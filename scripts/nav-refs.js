@@ -221,6 +221,21 @@ function extractNavCalls(source) {
       hasQuery: url.indexOf('?') > -1
     })
   }
+  // utils/nav.ts 的 navRedirect('...') 按 redirectTo 同等收录
+  const navRedirectRe = /(?<![\w$.])navRedirect\s*\(/g
+  while ((match = navRedirectRe.exec(text))) {
+    const openIndex = text.indexOf('(', match.index)
+    const end = findCallEnd(text, openIndex)
+    const url = readWholeStringLiteral(text.slice(openIndex + 1, end))
+    if (url === null) {
+      continue
+    }
+    calls.push({
+      method: 'redirectTo',
+      url,
+      hasQuery: url.indexOf('?') > -1
+    })
+  }
   return calls
 }
 
@@ -300,7 +315,11 @@ function checkNavigateToFallback(source) {
       )
       continue
     }
-    if (!/(?:^|[^\w$])redirectTo\s*\(/.test(maskSource(fail.text))) {
+    if (
+      !/(?:\bwx\s*\.\s*redirectTo\s*\(|(?<![\w$.])navRedirect\s*\()/.test(
+        maskSource(fail.text)
+      )
+    ) {
       problems.push(
         `${at} wx.navigateTo 的 fail 回调没有用 wx.redirectTo 兜底：页面栈满时点击没有任何反应（或改用 utils/nav.ts 的 navTo）`
       )
@@ -346,6 +365,54 @@ function checkNavigateBackFallback(source) {
   return problems
 }
 
+// 扫出所有 `wx.redirectTo({ ... })` 对象字面量调用（字符串/注释已掩码，行号可取）。
+function extractRedirectToCalls(source) {
+  const raw = String(source || '')
+  const masked = maskSource(raw)
+  const re = /\bwx\s*\.\s*redirectTo\s*\(\s*\{/g
+  const out = []
+  let m
+  while ((m = re.exec(masked))) {
+    const brace = m.index + m[0].length - 1
+    const parsed = parseObjectProps(masked, raw, brace)
+    out.push({ index: m.index, line: lineAt(raw, m.index), props: parsed.props })
+  }
+  return out
+}
+
+function countRedirectToCalls(source) {
+  return extractRedirectToCalls(source).length
+}
+
+// 校验每个 wx.redirectTo({...}) 都带内联 fail 回调，且回调体里有兜底动作
+// （reLaunch / switchTab / navigateTo / showToast 之一）：redirectTo 失败
+// （页面路径异常、webview 数超限等）时同样静默无反应，仓内统一用
+// utils/nav.ts 的 navRedirect（失败改用 reLaunch，再失败 toast）。
+function checkRedirectToFallback(source) {
+  const problems = []
+  for (const call of extractRedirectToCalls(source)) {
+    const at = `第 ${call.line} 行`
+    const fail = call.props.fail
+    const body = fail ? maskSource(fail.text) : ''
+    if (!fail || !/(?:=>|\bfunction\b)/.test(body)) {
+      problems.push(
+        `${at} wx.redirectTo 没有内联 fail 回调：redirectTo 失败时点击没有任何反应，需在 fail 里兜底（或改用 utils/nav.ts 的 navRedirect）`
+      )
+      continue
+    }
+    if (
+      !/(?:\bwx\s*\.\s*(?:reLaunch|switchTab|navigateTo|showToast)\s*\(|(?<![\w$.])(?:navRedirect|navBack|navTo)\s*\()/.test(
+        body
+      )
+    ) {
+      problems.push(
+        `${at} wx.redirectTo 的 fail 回调没有兜底动作：redirectTo 失败时点击没有任何反应（或改用 utils/nav.ts 的 navRedirect）`
+      )
+    }
+  }
+  return problems
+}
+
 module.exports = {
   NAV_METHODS,
   extractNavCalls,
@@ -356,5 +423,8 @@ module.exports = {
   checkNavigateToFallback,
   extractNavigateBackCalls,
   countNavigateBackCalls,
-  checkNavigateBackFallback
+  checkNavigateBackFallback,
+  extractRedirectToCalls,
+  countRedirectToCalls,
+  checkRedirectToFallback
 }

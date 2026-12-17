@@ -136,12 +136,7 @@ Page({
       return
     }
     const url = '/pages/recipe/index?id=' + id
-    wx.navigateTo({
-      url,
-      fail: () => {
-        wx.redirectTo({ url })
-      }
-    })
+    navTo(url)
   },
 
   onBook(e: any) {

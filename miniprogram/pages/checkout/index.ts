@@ -20,7 +20,7 @@ import { dishEmoji } from '../../utils/dish-emoji'
 import { MAX_LINE_QTY, MAX_ORDER_LINES, resolveExpectedTime } from '../../utils/order-rules'
 import { appendNotePreset, validateSlotLines } from '../../utils/checkout-rules'
 import { TEMPLATE_ORDER_STATUS } from '../../config'
-import { navBack } from '../../utils/nav'
+import { navBack, navRedirect } from '../../utils/nav'
 
 const TIME_OPTIONS: Record<MealId, string[]> = {
   breakfast: ['尽快', '07:30', '08:00', '08:30'],
@@ -867,7 +867,7 @@ Page({
         Number.isFinite(eatenAt) ? eatenAt : Date.now()
       )
       saveCheckoutPrefs(mode, meal, expectedTime)
-      wx.redirectTo({ url: `/pages/order-detail/index?id=${order.id}` })
+      navRedirect(`/pages/order-detail/index?id=${order.id}`)
     } catch (e: any) {
       const message =
         (e && (e.message || e.errMsg)) || '下单失败，再试一次'

@@ -4,7 +4,18 @@ export function navTo(url: string): void {
   wx.navigateTo({
     url,
     fail: () => {
-      wx.redirectTo({
+      navRedirect(url)
+    }
+  })
+}
+
+// 替换当前页：redirectTo 失败（页面路径异常、webview 数超限等）时同样静默
+// 无反应——改用 reLaunch 重开同一 url 兜底，仍失败再提示用户
+export function navRedirect(url: string): void {
+  wx.redirectTo({
+    url,
+    fail: () => {
+      wx.reLaunch({
         url,
         fail: () => {
           wx.showToast({ title: '页面打开失败', icon: 'none' })
@@ -15,7 +26,7 @@ export function navTo(url: string): void {
 }
 
 // 返回上一页：没有上一页（分享/编译直达，页面栈只有一页）或 navigateBack
-// 失败时改用 switchTab 退回首页，避免点击返回没有任何反应
+// 失败时改用 switchTab 退回首页，避免点击没有任何反应
 export function navBack(): void {
   if (getCurrentPages().length <= 1) {
     wx.switchTab({ url: '/pages/home/index' })

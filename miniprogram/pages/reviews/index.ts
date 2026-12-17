@@ -7,6 +7,7 @@ import {
   parseReviewSort
 } from '../../utils/review-view'
 import type { ReviewView, ReviewSortKey } from '../../utils/review-view'
+import { navTo } from '../../utils/nav'
 
 Page({
   data: {
@@ -212,11 +213,7 @@ Page({
     if (!id) {
       return
     }
-    wx.navigateTo({
-      url: `/pages/order-detail/index?id=${id}`,
-      fail: () =>
-        wx.redirectTo({ url: `/pages/order-detail/index?id=${id}` })
-    })
+    navTo(`/pages/order-detail/index?id=${id}`)
   },
 
   onCopyReview(e: any) {

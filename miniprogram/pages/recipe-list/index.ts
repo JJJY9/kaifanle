@@ -4,6 +4,7 @@ import {
   buildRecipeGroups,
   filterRecipeGroups
 } from '../../utils/recipe-list-view'
+import { navTo } from '../../utils/nav'
 
 const RECIPE_SEARCH_HISTORY_KEY = 'kfl_recipe_search_v1'
 const RECIPE_SEARCH_HISTORY_MAX = 6
@@ -262,12 +263,7 @@ Page({
       return
     }
     const url = `/pages/recipe/index?id=${id}`
-    wx.navigateTo({
-      url,
-      fail: () => {
-        wx.redirectTo({ url })
-      }
-    })
+    navTo(url)
   },
 
   onTapDish(e: any) {
