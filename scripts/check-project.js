@@ -1111,6 +1111,25 @@ for (const file of files.filter(f => f.endsWith('.ts'))) {
   }
 }
 
+// 8.29 云函数路由权限闸门：api/index.js 的 route() 每个 case 都必须登记权限分类
+//      （admin / user / public，见 cloud-auth.js ACTION_ROLES）：管理员动作的处理函数
+//      必须直接或经同文件辅助函数调用 requireAdmin，用户动作必须接收并使用 openid
+//      做归属过滤，公开动作不得传 openid；路由漏传 openid、处理函数缺失、登记表与
+//      路由不一致、requireAdmin 未调用 isAdminOpenid、default 分支不抛错都报错——
+//      漏写权限校验时运行时不报错，普通用户就能直接改菜单、看统计或操作别人的订单。
+const cloudAuth = require('./cloud-auth')
+{
+  const cloudIndex = path.join(PROJECT_ROOT, 'cloudfunctions', 'api', 'index.js')
+  if (fs.existsSync(cloudIndex)) {
+    const source = fs.readFileSync(cloudIndex, 'utf8')
+    for (const problem of cloudAuth.checkCloudAuth(source)) {
+      errors.push(`cloudfunctions/api/index.js: ${problem}`)
+    }
+  } else {
+    warnings.push('未找到 cloudfunctions/api/index.js，跳过路由权限闸门检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
