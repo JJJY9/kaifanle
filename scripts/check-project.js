@@ -1230,6 +1230,56 @@ const sharedEnums = require('./shared-enums')
   }
 }
 
+// 8.33 页面选择器查询与 WXML 节点一致性：TS 里 createSelectorQuery 链上的
+//      .select('#id') / .select('.cls') 与 selectComponent(...) 的字面量选择器必须命中
+//      同目录 WXML 的静态 id / class（含 {{ }} 里的字符串分支），选中的 <canvas> 必须
+//      带 type="2d"（否则 fields({ node: true }) 取不到节点，海报生成只提示「画布还
+//      没准备好」）；反向：WXML 里带静态 id 的 <canvas type="2d"> 必须被同目录 TS 的
+//      选择器选中，2d canvas 缺少静态 id 也报错。
+const selectorRefs = require('./selector-refs')
+{
+  let selectorCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    const calls = selectorRefs.extractSelectorCalls(tsSource)
+    if (!calls.length) {
+      continue
+    }
+    selectorCount += calls.length
+    const wxmlPath = file.replace(/\.ts$/, '.wxml')
+    if (!fs.existsSync(wxmlPath)) {
+      errors.push(`${rel}: 使用了选择器查询但同目录缺少 WXML`)
+      continue
+    }
+    const wxmlSource = fs.readFileSync(wxmlPath, 'utf8')
+    for (const problem of selectorRefs.checkSelectorRefs(tsSource, wxmlSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  // 没有选择器调用的 TS 也要做反向检查（死 canvas）
+  for (const file of files.filter(f => f.endsWith('.wxml'))) {
+    const tsPath = file.replace(/\.wxml$/, '.ts')
+    if (!fs.existsSync(tsPath)) {
+      continue
+    }
+    const tsSource = fs.readFileSync(tsPath, 'utf8')
+    if (selectorRefs.extractSelectorCalls(tsSource).length) {
+      continue
+    }
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    for (const problem of selectorRefs.checkSelectorRefs(
+      '// no selector calls',
+      fs.readFileSync(file, 'utf8')
+    )) {
+      errors.push(`${rel}: ${problem.replace(/^WXML 第/, '第')}`)
+    }
+  }
+  if (selectorCount === 0) {
+    warnings.push('未发现任何选择器查询调用，跳过选择器与 WXML 节点一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
