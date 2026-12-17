@@ -1073,6 +1073,20 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.27 wx.* API 名称白名单：miniprogram 下 TS/JS 里的 wx.xxx 引用必须是已知的
+//      微信小程序 API（wx.cloud / wx.env 命名空间对象及其成员同样按白名单校验）；
+//      typings 把 wx 声明为 any，tsc 抓不到拼写错误（wx.showTost / wx.navigateTO），
+//      拼错的接口运行时直接 TypeError 或静默无效。
+const wxApi = require('./wx-api')
+for (const file of files.filter(f => /\.(ts|js)$/.test(f))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  for (const problem of wxApi.checkWxApiRefs(
+    fs.readFileSync(file, 'utf8')
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
