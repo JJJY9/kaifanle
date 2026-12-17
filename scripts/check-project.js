@@ -716,6 +716,83 @@ if (fs.existsSync(configTsPath)) {
   }
 }
 
+// 8.17 云函数数据引用一致性：云函数源码里对数据库集合的引用（.collection('x') /
+//      ensureCollection('x') / saveSyncedDoc 等集合名辅助函数调用的首参）必须命中
+//      允许的集合白名单，拼错集合名会读写到不存在的影子集合（写丢失、读为空）；
+//      白名单里的集合必须都被引用过；COLLECTIONS 初始化数组只能含白名单集合；
+//      动态集合名只允许来自所在函数参数。客户端 wx.cloud.callFunction({ name })
+//      的 name 必须是字面量且 cloudfunctions/ 下有对应目录，反之每个云函数目录
+//      都必须被客户端调用过（改名遗漏或死目录）。
+const cloudDataRefs = require('./cloud-data-refs')
+const PROJECT_ROOT = path.join(__dirname, '..')
+const CLOUD_FN_DIR = path.join(PROJECT_ROOT, 'cloudfunctions')
+const CLOUD_COLLECTIONS = [
+  'categories',
+  'config',
+  'coupons',
+  'dishes',
+  'eaten',
+  'favorites',
+  'menus',
+  'orders',
+  'stock_logs',
+  'users',
+  'wishes'
+]
+const usedCollections = []
+if (fs.existsSync(CLOUD_FN_DIR)) {
+  const cloudJsFiles = walk(CLOUD_FN_DIR).filter(
+    f => f.endsWith('.js') && !/[\\/]node_modules[\\/]/.test(f)
+  )
+  for (const file of cloudJsFiles) {
+    const rel = path.relative(PROJECT_ROOT, file).replace(/\\/g, '/')
+    const source = fs.readFileSync(file, 'utf8')
+    for (const problem of cloudDataRefs.checkCloudCollections(
+      source,
+      CLOUD_COLLECTIONS
+    )) {
+      errors.push(`${rel}: ${problem}`)
+    }
+    usedCollections.push(...cloudDataRefs.collectCollectionNames(source))
+  }
+}
+for (const problem of cloudDataRefs.findUnusedCollections(
+  usedCollections,
+  CLOUD_COLLECTIONS
+)) {
+  errors.push(problem)
+}
+const cloudFunctionNames = fs.existsSync(CLOUD_FN_DIR)
+  ? fs
+      .readdirSync(CLOUD_FN_DIR, { withFileTypes: true })
+      .filter(
+        entry =>
+          entry.isDirectory() &&
+          fs.existsSync(path.join(CLOUD_FN_DIR, entry.name, 'index.js'))
+      )
+      .map(entry => entry.name)
+  : []
+const calledCloudFunctions = []
+for (const file of files.filter(f => /\.(ts|js)$/.test(f))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const source = fs.readFileSync(file, 'utf8')
+  for (const problem of cloudDataRefs.checkCloudFunctionNames(
+    source,
+    cloudFunctionNames
+  )) {
+    errors.push(`${rel}: ${problem}`)
+  }
+  calledCloudFunctions.push(
+    ...cloudDataRefs.extractCallFunctionNames(source).calls.map(c => c.name)
+  )
+}
+for (const problem of cloudDataRefs.findOrphanCloudFunctions(
+  cloudFunctionNames,
+  calledCloudFunctions
+)) {
+  errors.push(problem)
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
