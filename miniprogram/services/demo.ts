@@ -1047,13 +1047,17 @@ export async function getDish(id: string): Promise<Dish | null> {
 
 export async function toggleDishStatus(id: string): Promise<Dish | null> {
   await delay(80)
-  const dish = dishes.find(item => item.id === id)
+  const dishId = String(id || '')
+  if (!dishId) {
+    throw new Error('缺少菜品 ID')
+  }
+  const dish = dishes.find(item => item.id === dishId)
   if (!dish) {
-    return null
+    throw new Error('菜品不存在')
   }
   // 供应中 -> 售罄；售罄/已下架 -> 恢复供应
   dish.status = dish.status === 'on' ? 'soldout' : 'on'
-  dishStatusOverrides[id] = dish.status
+  dishStatusOverrides[dishId] = dish.status
   persistOverrides()
   return { ...dish }
 }
@@ -1063,21 +1067,32 @@ export async function batchUpdateDishCategory(
   categoryId: string
 ): Promise<{ categoryId: string; updated: number }> {
   await delay(80)
-  if (!CATEGORIES.some(category => category.id === categoryId)) {
+  const target = String(categoryId || '')
+  if (!target) {
+    throw new Error('缺少分类')
+  }
+  if (!CATEGORIES.some(category => category.id === target)) {
     throw new Error('分类不存在')
   }
   const unique = Array.from(
-    new Set((ids || []).map(id => String(id || '')).filter(Boolean))
+    new Set(
+      (Array.isArray(ids) ? ids : [])
+        .map(id => String(id || ''))
+        .filter(Boolean)
+    )
   ).slice(0, 50)
+  if (!unique.length) {
+    throw new Error('没有要移动的菜品')
+  }
   let updated = 0
   unique.forEach(id => {
     const dish = dishes.find(item => item.id === id)
-    if (dish && dish.categoryId !== categoryId) {
-      dish.categoryId = categoryId
+    if (dish && dish.categoryId !== target) {
+      dish.categoryId = target
       updated++
     }
   })
-  return { categoryId, updated }
+  return { categoryId: target, updated }
 }
 
 export async function moveDish(
@@ -1085,7 +1100,11 @@ export async function moveDish(
   direction: 'up' | 'down'
 ): Promise<{ moved: boolean }> {
   await delay(60)
-  const index = dishes.findIndex(dish => dish.id === id)
+  const dishId = String(id || '')
+  if (!dishId) {
+    throw new Error('缺少菜品 ID')
+  }
+  const index = dishes.findIndex(dish => dish.id === dishId)
   if (index === -1) {
     throw new Error('菜品不存在')
   }
@@ -1099,10 +1118,30 @@ export async function moveDish(
   return { moved: true }
 }
 
+// 与云函数 cleanTextArray 同口径：去空白、去空项、限量、逐项截断
+function cleanDishTextList(
+  value: any,
+  maxCount: number,
+  maxLength: number
+): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .map(item => String(item || '').trim())
+    .filter(Boolean)
+    .slice(0, maxCount)
+    .map(item => item.slice(0, maxLength))
+}
+
 export async function saveDish(payload: DishInput): Promise<Dish> {
   await delay(100)
   if (payload.priceOnly === true) {
-    const existing = dishes.find(item => item.id === payload.id)
+    const id = String(payload.id || '')
+    if (!id) {
+      throw new Error('缺少菜品 ID')
+    }
+    const existing = dishes.find(item => item.id === id)
     if (!existing) {
       throw new Error('菜品不存在')
     }
@@ -1130,12 +1169,10 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
     return { ...existing }
   }
   const name = String(payload.name || '').trim()
-  if (!name) {
-    throw new Error('菜品名称不能为空')
-  }
-  if (name.length > 20) {
+  if (!name || name.length > 20) {
     throw new Error('菜品名称需要 1-20 个字')
   }
+  const desc = String(payload.desc || '').trim().slice(0, 40)
   const priceValue = Number(payload.price)
   if (!isFinite(priceValue) || priceValue < 0 || priceValue > 999) {
     throw new Error('价格需要是 0-999 之间的数字')
@@ -1168,68 +1205,93 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
   if (hasCost && (!isFinite(costValue) || costValue < 0 || costValue > 999)) {
     throw new Error('成本需要是 0-999 之间的数字')
   }
+  const status =
+    DISH_STATUSES.indexOf(payload.status) > -1 ? payload.status : 'on'
+  const color = /^#[0-9a-fA-F]{6}$/.test(payload.color || '')
+    ? payload.color
+    : '#FFD23F'
+  const addons = (Array.isArray(payload.addons) ? payload.addons : [])
+    .slice(0, 10)
+    .map((addon, index) => ({
+      id: String((addon && addon.id) || 'a' + (index + 1)),
+      name: String((addon && addon.name) || '').trim().slice(0, 10),
+      price: Math.max(0, Math.min(999, Number(addon && addon.price) || 0))
+    }))
+    .filter(addon => addon.name)
+  const stockValue = Number(payload.stock)
+  const stock =
+    isFinite(stockValue) && stockValue >= -1 && stockValue <= 9999
+      ? Math.floor(stockValue)
+      : -1
+  const stockBaseValue = Number(payload.stockBase)
+  const stockBase =
+    isFinite(stockBaseValue) && stockBaseValue >= -1 && stockBaseValue <= 9999
+      ? Math.floor(stockBaseValue)
+      : null
+  // 编辑时不传 image/recipe 表示保持原值不变，传空串表示清空
+  const image =
+    payload.image === undefined
+      ? null
+      : String(payload.image || '').trim().slice(0, 300)
+  const recipe =
+    payload.recipe === undefined
+      ? null
+      : String(payload.recipe || '').trim().slice(0, 1200)
   const fields: Dish = {
     id: payload.id || `m${Date.now()}`,
     name,
     char: name.slice(0, 1),
-    desc: String(payload.desc || '').trim(),
+    desc,
     price: priceValue,
     cost: hasCost ? Math.round(costValue * 100) / 100 : 0,
     categoryId,
-    tags: payload.tags || [],
-    spicyLevels: payload.spicyLevels || [],
-    ingredients: (payload.ingredients || [])
-      .map(line => String(line || '').trim().slice(0, 30))
-      .filter(Boolean)
-      .slice(0, 15),
-    allergens: (payload.allergens || [])
-      .map(line => String(line || '').trim().slice(0, 10))
-      .filter(Boolean)
-      .slice(0, 6),
-    addons: (payload.addons || []).map(addon => ({ ...addon })),
-    status: payload.status || 'on',
-    color: payload.color || '#FFD23F',
+    tags: cleanDishTextList(payload.tags, 5, 8),
+    spicyLevels: cleanDishTextList(payload.spicyLevels, 5, 4),
+    ingredients: cleanDishTextList(payload.ingredients, 15, 30),
+    allergens: cleanDishTextList(payload.allergens, 6, 10),
+    addons,
+    status,
+    color,
     meals,
-    stock:
-      typeof payload.stock === 'number' && payload.stock >= -1
-        ? Math.floor(payload.stock)
-        : -1,
+    stock,
     isRecommended: Boolean(payload.isRecommended),
-    image: payload.image || '',
-    recipe: payload.recipe || ''
+    image: image === null ? '' : image,
+    recipe: recipe === null ? '' : recipe
   }
   if (payload.id) {
     const existing = dishes.find(item => item.id === payload.id)
     if (!existing) {
       throw new Error('菜品不存在')
     }
-    const stockBase = Number(payload.stockBase)
     const currentStock =
       typeof existing.stock === 'number' && isFinite(existing.stock)
         ? Number(existing.stock)
         : -1
-    if (isFinite(stockBase) && stockBase >= -1) {
-      const target = Number(fields.stock)
-      if (target === stockBase) {
-        fields.stock = currentStock
-      } else if (target === -1 || stockBase === -1) {
-        fields.stock = target
-      } else {
-        fields.stock =
-          currentStock >= 0
-            ? currentStock === stockBase
-              ? target
-              : Math.max(0, currentStock + (target - stockBase))
-            : target
-      }
-    } else {
+    if (stockBase === null || stock === stockBase) {
       fields.stock = currentStock
+    } else if (stock === -1 || stockBase === -1) {
+      fields.stock = stock
+    } else {
+      fields.stock =
+        currentStock >= 0
+          ? currentStock === stockBase
+            ? stock
+            : Math.max(0, currentStock + (stock - stockBase))
+          : stock
+    }
+    if (image === null) {
+      fields.image = existing.image
+    }
+    if (recipe === null) {
+      fields.recipe = existing.recipe
     }
     const beforeStock =
       typeof existing.stock === 'number' ? Number(existing.stock) : null
     const priceBaseValue = Number(payload.priceBase)
     const priceBase =
-      isFinite(priceBaseValue) && priceBaseValue >= 0 ? priceBaseValue : null
+      isFinite(priceBaseValue) && priceBaseValue >= 0 && priceBaseValue <= 999
+        ? priceBaseValue
+        : null
     const priceApplied =
       priceBase !== null && priceBase === Number(existing.price)
     if (!priceApplied) {
@@ -1249,7 +1311,12 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
         ])
         .slice(-20)
     }
+    const previousStatus = existing.status
     Object.assign(existing, fields)
+    if (existing.status !== previousStatus) {
+      dishStatusOverrides[existing.id] = existing.status
+      persistOverrides()
+    }
     if (
       beforeStock !== null &&
       typeof existing.stock === 'number' &&
@@ -1276,12 +1343,16 @@ export async function saveDish(payload: DishInput): Promise<Dish> {
 
 export async function deleteDish(id: string): Promise<{ id: string }> {
   await delay(80)
-  const index = dishes.findIndex(dish => dish.id === id)
+  const dishId = String(id || '')
+  if (!dishId) {
+    throw new Error('缺少菜品 ID')
+  }
+  const index = dishes.findIndex(dish => dish.id === dishId)
   if (index === -1) {
     throw new Error('菜品不存在')
   }
   dishes.splice(index, 1)
-  return { id }
+  return { id: dishId }
 }
 
 export async function getOrders(): Promise<Order[]> {
