@@ -946,6 +946,40 @@ for (const problem of storageRefs.checkStorageRepoConsistency(storageEntries)
   errors.push(problem)
 }
 
+// 8.22 JSON 配置键与取值白名单：app.json / 页面 json / 组件 json / sitemap.json
+//      的配置键必须在已知白名单内（拼错的键如 enablePullDownrefresh 会被小程序
+//      静默忽略，下拉刷新/标题等配置直接失效），常见枚举、布尔与颜色取值按微信
+//      文档校验；样式隔离、tabBar、sitemap 规则键一并覆盖。
+const jsonConfig = require('./json-config')
+for (const problem of jsonConfig.checkAppConfig(appJson)) {
+  errors.push(problem)
+}
+const sitemapFilePath = path.join(ROOT, sitemapRel)
+if (sitemapFilePath in parsedJsonByFile && parsedJsonByFile[sitemapFilePath]) {
+  for (const problem of jsonConfig.checkSitemapConfig(
+    parsedJsonByFile[sitemapFilePath]
+  )) {
+    errors.push(problem)
+  }
+}
+for (const file of files.filter(f => f.endsWith('.json'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const json = parsedJsonByFile[file]
+  if (!json || rel === 'app.json' || rel === sitemapRel) {
+    continue
+  }
+  const isComponent =
+    rel.startsWith('components/') || rel.startsWith('custom-tab-bar/')
+  const problems = isComponent
+    ? jsonConfig.checkComponentConfig(json, rel)
+    : rel.startsWith('pages/')
+      ? jsonConfig.checkPageConfig(json, rel)
+      : []
+  for (const problem of problems) {
+    errors.push(problem)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
