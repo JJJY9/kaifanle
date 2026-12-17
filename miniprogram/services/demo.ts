@@ -593,13 +593,7 @@ function loadProfile(): UserProfile {
     const raw = wx.getStorageSync(PROFILE_KEY)
     if (raw) {
       const saved = JSON.parse(raw)
-      profileCache = {
-        dislikes: Array.isArray(saved.dislikes) ? saved.dislikes : [],
-        tastes: Array.isArray(saved.tastes) ? saved.tastes : [],
-        address: String(saved.address || ''),
-        birthday: String(saved.birthday || ''),
-        anniversary: String(saved.anniversary || '')
-      }
+      profileCache = normalizeDemoProfile(saved)
       return profileCache as UserProfile
     }
   } catch (e) {
@@ -621,6 +615,26 @@ function saveProfile(): void {
     wx.setStorageSync(PROFILE_KEY, JSON.stringify(profileCache))
   } catch (e) {
     // 忽略存储失败
+  }
+}
+
+// 与云函数 normalizeProfile 同口径：列表去空白、去空项、最多 8 项且每项 8 字，地址截 60 字，日期回环校验
+function normalizeDemoProfile(value: any): UserProfile {
+  const source = isPlainObject(value) ? value : {}
+  const clean = (list: any) =>
+    Array.isArray(list)
+      ? list
+          .map(item => String(item || '').trim())
+          .filter(Boolean)
+          .slice(0, 8)
+          .map(item => item.slice(0, 8))
+      : []
+  return {
+    dislikes: clean(source.dislikes),
+    tastes: clean(source.tastes),
+    address: String(source.address || '').slice(0, 60),
+    birthday: normalizeSpecialDate(source.birthday),
+    anniversary: normalizeSpecialDate(source.anniversary)
   }
 }
 
@@ -2213,7 +2227,7 @@ export async function createWish(content: string): Promise<Wish> {
   }
   const now = Date.now()
   const wish: Wish = {
-    id: `w${now}`,
+    id: `w${now}${Math.random().toString(36).slice(2, 6)}`,
     content: text,
     status: 'pending',
     plannedDate: '',
@@ -2229,22 +2243,32 @@ export async function createWish(content: string): Promise<Wish> {
 
 export async function getWishes(): Promise<Wish[]> {
   await delay(60)
+  // 与云函数同口径：按 createdAt 倒序，最多返回最近 50 条（坏时间按 0 排末尾）
   return loadWishes()
     .slice()
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort(
+      (a, b) =>
+        (Number((b as any).createdAt) || 0) -
+        (Number((a as any).createdAt) || 0)
+    )
+    .slice(0, 50)
     .map(wish => ({ ...wish }))
 }
 
 export async function deleteWish(id: string): Promise<{ id: string }> {
   await delay(60)
+  const safeId = String(id || '')
+  if (!safeId) {
+    throw new Error('缺少愿望 ID')
+  }
   const wishes = loadWishes()
-  const index = wishes.findIndex(item => item.id === id)
+  const index = wishes.findIndex(item => item.id === safeId)
   if (index === -1) {
     throw new Error('愿望不存在')
   }
   wishes.splice(index, 1)
   saveWishes()
-  return { id }
+  return { id: safeId }
 }
 
 export async function updateWish(payload: {
@@ -2254,21 +2278,30 @@ export async function updateWish(payload: {
   reply?: string
 }): Promise<Wish> {
   await delay(80)
-  const wish = loadWishes().find(item => item.id === payload.id)
+  const input: any = payload && typeof payload === 'object' ? payload : {}
+  const safeId = String(input.id || '')
+  if (!safeId) {
+    throw new Error('缺少愿望 ID')
+  }
+  const wish = loadWishes().find(item => item.id === safeId)
   if (!wish) {
     throw new Error('愿望不存在')
   }
-  if (payload.status) {
-    if (payload.status !== 'pending' && payload.status !== 'planned' && payload.status !== 'done') {
+  if (input.status !== undefined) {
+    if (
+      input.status !== 'pending' &&
+      input.status !== 'planned' &&
+      input.status !== 'done'
+    ) {
       throw new Error('愿望状态不正确')
     }
-    wish.status = payload.status
+    wish.status = input.status
   }
-  if (payload.plannedDate !== undefined) {
-    wish.plannedDate = String(payload.plannedDate || '').trim().slice(0, 20)
+  if (input.plannedDate !== undefined) {
+    wish.plannedDate = String(input.plannedDate || '').trim().slice(0, 20)
   }
-  if (payload.reply !== undefined) {
-    wish.reply = String(payload.reply || '').trim().slice(0, 50)
+  if (input.reply !== undefined) {
+    wish.reply = String(input.reply || '').trim().slice(0, 50)
   }
   wish.updatedAt = Date.now()
   saveWishes()
@@ -2697,7 +2730,7 @@ export async function saveMyProfile(
     }
     return normalized
   }
-  profileCache = {
+  profileCache = normalizeDemoProfile({
     dislikes:
       input.dislikes !== undefined ? input.dislikes : existing.dislikes,
     tastes: input.tastes !== undefined ? input.tastes : existing.tastes,
@@ -2705,7 +2738,7 @@ export async function saveMyProfile(
       input.address !== undefined ? String(input.address) : existing.address,
     birthday: nextDate('birthday', '生日'),
     anniversary: nextDate('anniversary', '纪念日')
-  } as UserProfile
+  })
   saveProfile()
   return JSON.parse(JSON.stringify(profileCache))
 }
@@ -3361,18 +3394,19 @@ export async function createCoupon(payload: {
   expiresInDays?: number
 }): Promise<Coupon> {
   await delay(80)
-  const title = String(payload.title || '').trim()
+  const input: any = payload && typeof payload === 'object' ? payload : {}
+  const title = String(input.title || '').trim()
   if (!title || title.length > 20) {
     throw new Error('券名需要 1-20 个字')
   }
   const now = Date.now()
-  const days = Number(payload.expiresInDays || 0)
+  const days = Number(input.expiresInDays || 0)
   const expiresInDays =
     isFinite(days) && days > 0 ? Math.min(365, Math.floor(days)) : 0
   const coupon: Coupon = {
-    id: `c${now}`,
+    id: `c${now}${Math.random().toString(36).slice(2, 6)}`,
     title,
-    note: String(payload.note || '').trim().slice(0, 40),
+    note: String(input.note || '').trim().slice(0, 40),
     status: 'unused',
     owner: '',
     createdAt: now,
@@ -3388,9 +3422,15 @@ export async function createCoupon(payload: {
 
 export async function getCoupons(): Promise<Coupon[]> {
   await delay(60)
+  // 与云函数管理员视图同口径：按 createdAt 倒序、最多 50 条（坏时间按 0 排末尾）
   return loadCoupons()
     .slice()
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort(
+      (a, b) =>
+        (Number((b as any).createdAt) || 0) -
+        (Number((a as any).createdAt) || 0)
+    )
+    .slice(0, 50)
     .map(coupon => ({ ...coupon }))
 }
 
@@ -3410,7 +3450,11 @@ export async function getMyExpiringCoupons(): Promise<{ count: number }> {
 
 export async function claimCoupon(id: string): Promise<Coupon> {
   await delay(80)
-  const coupon = loadCoupons().find(item => item.id === id)
+  const safeId = String(id || '')
+  if (!safeId) {
+    throw new Error('缺少券 ID')
+  }
+  const coupon = loadCoupons().find(item => item.id === safeId)
   if (!coupon) {
     throw new Error('券不存在')
   }
@@ -3444,7 +3488,11 @@ export async function claimCoupon(id: string): Promise<Coupon> {
 
 export async function useCoupon(id: string): Promise<Coupon> {
   await delay(80)
-  const coupon = loadCoupons().find(item => item.id === id)
+  const safeId = String(id || '')
+  if (!safeId) {
+    throw new Error('缺少券 ID')
+  }
+  const coupon = loadCoupons().find(item => item.id === safeId)
   if (!coupon) {
     throw new Error('券不存在')
   }
@@ -3465,7 +3513,11 @@ export async function useCoupon(id: string): Promise<Coupon> {
 
 export async function releaseCoupon(id: string): Promise<Coupon> {
   await delay(80)
-  const coupon = loadCoupons().find(item => item.id === id)
+  const safeId = String(id || '')
+  if (!safeId) {
+    throw new Error('缺少券 ID')
+  }
+  const coupon = loadCoupons().find(item => item.id === safeId)
   if (!coupon) {
     throw new Error('券不存在')
   }
@@ -3486,14 +3538,18 @@ export async function releaseCoupon(id: string): Promise<Coupon> {
 
 export async function deleteCoupon(id: string): Promise<{ id: string }> {
   await delay(80)
+  const safeId = String(id || '')
+  if (!safeId) {
+    throw new Error('缺少券 ID')
+  }
   const coupons = loadCoupons()
-  const index = coupons.findIndex(coupon => coupon.id === id)
+  const index = coupons.findIndex(coupon => coupon.id === safeId)
   if (index === -1) {
     throw new Error('券不存在')
   }
   coupons.splice(index, 1)
   saveCoupons()
-  return { id }
+  return { id: safeId }
 }
 
 export async function rollMenu(): Promise<any> {
@@ -3645,21 +3701,26 @@ export async function saveMenuTemplates(
   templates: MenuTemplate[]
 ): Promise<MenuTemplate[]> {
   await delay(80)
-  const list = (templates || [])
+  const raw: any[] = Array.isArray(templates) ? templates : []
+  const list = raw
     .slice(0, 15)
-    .map((item, index) => ({
-      id: String(item.id || `tpl-${index}`).slice(0, 40),
-      name: String(item.name || '').trim().slice(0, 12),
-      meal: (['breakfast', 'lunch', 'dinner'] as MealId[]).indexOf(item.meal) > -1
-        ? item.meal
-        : ('lunch' as MealId),
-      dishIds: Array.isArray(item.dishIds)
-        ? item.dishIds.filter(id => typeof id === 'string').slice(0, 50)
-        : [],
-      updatedAt: Number.isFinite(Number(item.updatedAt)) && Number(item.updatedAt) > 0
-        ? Number(item.updatedAt)
-        : Date.now()
-    }))
+    .map((item: any, index) => {
+      const safe = isPlainObject(item) ? item : {}
+      const rawUpdatedAt = Number(safe.updatedAt)
+      return {
+        id: String(safe.id || `tpl-${index}`).slice(0, 40),
+        name: String(safe.name || '').trim().slice(0, 12),
+        meal: (['breakfast', 'lunch', 'dinner'] as MealId[]).indexOf(safe.meal) > -1
+          ? safe.meal
+          : ('lunch' as MealId),
+        dishIds: Array.isArray(safe.dishIds)
+          ? safe.dishIds.filter((id: any) => typeof id === 'string').slice(0, 50)
+          : [],
+        updatedAt: isFinite(rawUpdatedAt) && rawUpdatedAt > 0
+          ? rawUpdatedAt
+          : Date.now()
+      }
+    })
     .filter(item => item.name && item.dishIds.length)
   try {
     wx.setStorageSync(MENU_TEMPLATES_KEY, JSON.stringify(list))
