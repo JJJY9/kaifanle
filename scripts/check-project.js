@@ -487,6 +487,24 @@ for (const file of files.filter(f => f.endsWith('.wxml'))) {
   }
 }
 
+// 8.13 WXML 模板表达式作用域一致性：按元素树逐层追踪 wx:for-item / wx:for-index 与
+//      wxs module，循环改名后残留的旧变量（如 wx:for-item="dish" 里仍写 {{item.x}}）
+//      或循环外引用 item/index 会被报出（wxml-data 按全文件并集放行，发现不了这类问题）；
+//      别名不能为空、不能 {{}} 插值、必须是合法变量名且 item 与 index 不得同名。
+const wxmlScope = require('./wxml-scope')
+for (const file of files.filter(f => f.endsWith('.wxml'))) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+  const tsFile = file.replace(/\.wxml$/, '.ts')
+  const tsSource = fs.existsSync(tsFile) ? fs.readFileSync(tsFile, 'utf8') : ''
+  const problems = wxmlScope.checkWxmlScope(
+    fs.readFileSync(file, 'utf8'),
+    tsSource
+  )
+  for (const problem of problems) {
+    errors.push(`${rel}: ${problem}`)
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
