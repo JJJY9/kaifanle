@@ -1394,6 +1394,31 @@ const subscribeRefs = require('./subscribe-refs')
   }
 }
 
+// 8.36 弹层 / 提示 API 参数上限一致性：微信这些接口超限时要么整个调用直接失败、
+//      要么文案被悄悄截断，编译和运行时都不报错——wx.showActionSheet 的 itemList
+//      最多 6 项且不能为空（第 92 轮厨房批量改分类就是超过 6 项）；wx.showModal 的
+//      confirmText / cancelText 最多 4 个字符；wx.showToast 在 icon 缺省（success）
+//      或带图标时 title 最多显示 7 个汉字、duration 上限 10000ms；wx.showLoading 的
+//      title 最多 7 个汉字。只校验字面量 / 同文件 const 常量 / 数组字面量 /
+//      X.concat(...) / 条件表达式分支，动态值跳过。见 scripts/ui-dialog-limits.js。
+const uiDialogLimits = require('./ui-dialog-limits')
+{
+  let dialogCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    dialogCallCount += uiDialogLimits.countDialogCalls(tsSource)
+    for (const problem of uiDialogLimits.checkDialogLimits(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (dialogCallCount === 0) {
+    warnings.push(
+      '未发现 showModal/showToast/showLoading/showActionSheet 调用，跳过弹层参数上限检查'
+    )
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
