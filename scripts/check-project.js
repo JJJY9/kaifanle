@@ -1657,6 +1657,88 @@ const queryEncoding = require('./query-encoding')
   }
 }
 
+// 8.46 自定义组件事件 detail 载荷与页面处理函数读取一致性：8.8 节只校验事件名
+//      是组件 triggerEvent 触发过的；但组件传出的 detail 结构与页面处理函数读取
+//      的字段（e.detail.dish / e.detail.line 等）对不上时同样静默读到 undefined。
+//      组件侧解析 triggerEvent 第二参对象字面量的顶层键（未知形态跳过），页面侧
+//      解析处理函数里的 detail.xxx / 解构 / 别名读取，读取的键必须由组件提供；
+//      同一处理函数还绑定了原生事件（bindtap/bindinput 等）时跳过不误报。
+//      见 scripts/component-event-detail.js。
+{
+  const eventDetail = require('./component-event-detail')
+  const componentPayloads = {}
+  for (const file of files.filter(f => f.endsWith('.json'))) {
+    let json
+    try {
+      json = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (e) {
+      continue
+    }
+    if (!json || json.component !== true) {
+      continue
+    }
+    const tsFile = file.replace(/\.json$/, '.ts')
+    if (!fs.existsSync(tsFile)) {
+      continue
+    }
+    componentPayloads[path.dirname(file)] =
+      eventDetail.extractTriggerEventPayloads(
+        fs.readFileSync(tsFile, 'utf8')
+      )
+  }
+  let detailBindingCount = 0
+  for (const file of files.filter(f => f.endsWith('.wxml'))) {
+    const jsonPath = file.replace(/\.wxml$/, '.json')
+    let ownComponents = {}
+    if (fs.existsSync(jsonPath)) {
+      try {
+        ownComponents =
+          JSON.parse(fs.readFileSync(jsonPath, 'utf8')).usingComponents || {}
+      } catch (e) {
+        ownComponents = {}
+      }
+    }
+    const declared = Object.assign({}, globalComponents, ownComponents)
+    const bindablePayloads = {}
+    for (const tag of Object.keys(declared)) {
+      const target = String(declared[tag] || '')
+      if (!target) {
+        continue
+      }
+      const base = target.startsWith('/')
+        ? path.join(ROOT, target)
+        : path.resolve(path.dirname(file), target)
+      const dir = path.dirname(base.replace(/\.(ts|js|json|wxml|wxss)$/, ''))
+      if (componentPayloads[dir]) {
+        bindablePayloads[tag] = componentPayloads[dir]
+      }
+    }
+    if (!Object.keys(bindablePayloads).length) {
+      continue
+    }
+    const wxmlSource = fs.readFileSync(file, 'utf8')
+    const tsPath = file.replace(/\.wxml$/, '.ts')
+    const tsSource = fs.existsSync(tsPath)
+      ? fs.readFileSync(tsPath, 'utf8')
+      : ''
+    detailBindingCount += eventDetail.countComponentEventDetailBindings(
+      wxmlSource,
+      bindablePayloads
+    )
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    for (const problem of eventDetail.checkComponentEventDetails(
+      wxmlSource,
+      tsSource,
+      bindablePayloads
+    )) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (detailBindingCount === 0) {
+    warnings.push('未发现自定义组件事件绑定，跳过 detail 载荷一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
