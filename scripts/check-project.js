@@ -1739,6 +1739,28 @@ const queryEncoding = require('./query-encoding')
   }
 }
 
+// 8.47 wx.showLoading / wx.hideLoading 配对一致性：showLoading 弹出的原生提示层
+//      （多数还带 mask: true）漏掉 hideLoading 会一直挡在屏幕上、用户只能杀进程；
+//      校验两点：① showLoading 之后同一函数内必须有 hideLoading；② showLoading 到
+//      第一个 hideLoading 之间的 await 必须被带 hideLoading 的 catch/finally 的
+//      try 保护，或 catch 吞错继续往下走到 try 之后的 hideLoading，否则 await 抛错
+//      时 loading 关不掉。见 scripts/wx-loading-pairing.js。
+const wxLoadingPairing = require('./wx-loading-pairing')
+{
+  let loadingShowCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    loadingShowCount += wxLoadingPairing.countShowLoadingCalls(tsSource)
+    for (const problem of wxLoadingPairing.checkLoadingPairing(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (loadingShowCount === 0) {
+    warnings.push('未发现 wx.showLoading 调用，跳过 loading 配对检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
