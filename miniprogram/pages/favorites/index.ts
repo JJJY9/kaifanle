@@ -125,11 +125,14 @@ Page({
 
   onShow() {
     this.loadDishes()
-    favorites.syncFromCloud(true).then(changed => {
-      if (changed) {
-        this.loadDishes()
-      }
-    })
+    favorites
+      .syncFromCloud(true)
+      .then(changed => {
+        if (changed) {
+          this.loadDishes()
+        }
+      })
+      .catch(() => {})
   },
 
   onPullDownRefresh() {

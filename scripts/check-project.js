@@ -1931,6 +1931,28 @@ const typesFile = path.join(
   }
 }
 
+// 8.54 Promise `.then()` 链拒绝处理一致性：不带拒绝处理器的 `.then(onFulfilled)`
+//      链在 Promise 被拒绝时不会调用回调，拒绝直接冒泡成「未处理的 Promise 拒绝」
+//      ——小程序不报错、页面无提示；onShow 里 `store.syncFromCloud(true).then(...)`
+//      云同步在 strict 模式失败会上抛，整条链无人兜底。链上必须有 `.catch()` 或
+//      双参 `.then(onFulfilled, onRejected)`；`.finally()` 不吞拒绝；链被 await /
+//      return / 赋值给变量时视为把拒绝责任交给调用方放行。见 scripts/then-catch.js。
+{
+  const thenCatch = require('./then-catch')
+  let checkedChains = 0
+  for (const file of files.filter(f => f.endsWith('.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    checkedChains += thenCatch.countThenChains(tsSource)
+    for (const problem of thenCatch.checkThenChains(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (checkedChains === 0) {
+    warnings.push('未发现 .then() 链，跳过 Promise 链拒绝处理检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
