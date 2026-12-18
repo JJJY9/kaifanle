@@ -1953,6 +1953,47 @@ const typesFile = path.join(
   }
 }
 
+// 8.55 云函数数据库集合查询未显式 limit 检查：云函数端集合查询 `.get()` 默认且
+//      单次最多返回 100 条，不写 `.limit()` 时超出部分被静默截断、不报错——
+//      菜品/分类/订单/统计查询超过 100 条数据就悄悄少读少算。每个集合查询
+//      `.get()` 调用链上必须显式 `.limit(...)`；`.doc(id).get()` 单文档读取与
+//      `where({ _id: _.in(ids) }).get()` 按主键精确取（入参数组已限量）放行。
+//      见 scripts/cloud-query-limit.js。
+{
+  const cloudQueryLimit = require('./cloud-query-limit')
+  const cloudRoot = path.join(PROJECT_ROOT, 'cloudfunctions')
+  let checkedGets = 0
+  if (fs.existsSync(cloudRoot)) {
+    const stack = [cloudRoot]
+    while (stack.length) {
+      const cur = stack.pop()
+      for (const item of fs.readdirSync(cur, { withFileTypes: true })) {
+        if (item.name === 'node_modules') {
+          continue
+        }
+        const full = path.join(cur, item.name)
+        if (item.isDirectory()) {
+          stack.push(full)
+          continue
+        }
+        if (!item.name.endsWith('.js')) {
+          continue
+        }
+        const rel = path.relative(PROJECT_ROOT, full).replace(/\\/g, '/')
+        const source = fs.readFileSync(full, 'utf8')
+        const result = cloudQueryLimit.analyzeQueryLimits(source)
+        checkedGets += result.checked
+        for (const problem of result.problems) {
+          errors.push(`${rel}: ${problem}`)
+        }
+      }
+    }
+  }
+  if (checkedGets === 0) {
+    warnings.push('未发现云函数集合查询 .get()，跳过查询 limit 检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
