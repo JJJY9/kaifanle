@@ -1807,6 +1807,48 @@ const safeCallGuard = require('./safe-call-guard')
   }
 }
 
+// 8.50 云函数处理函数返回字段与客户端 callApi<T> 期望字段反向一致性：8.23 节只校验
+//      请求方向（客户端 payload 字段 ↔ 服务端读取字段）；云函数是纯 JS 没有类型
+//      检查，处理函数改名 / 删掉一个返回字段，或客户端 types.ts / 内联泛型里字段名
+//      拼错时，运行时客户端读到的都是静默 undefined。只校验处理函数自身 return 的
+//      对象字面量（if/try/for 块里的 return 照常算，嵌套回调 / 方法体内的不算；
+//      返回数组 / withId(...) 等非字面量形态跳过）；客户端期望类型的必填字段必须在
+//      服务端返回字段里出现过，服务端多返回的字段也必须在客户端类型里声明。
+const typesFile = path.join(
+  __dirname,
+  '..',
+  'miniprogram',
+  'services',
+  'types.ts'
+)
+{
+  const cloudResponse = require('./cloud-response')
+  const indexSource = fs.existsSync(serverPath)
+    ? fs.readFileSync(serverPath, 'utf8')
+    : ''
+  const apiClientSource = fs.existsSync(apiPath)
+    ? fs.readFileSync(apiPath, 'utf8')
+    : ''
+  const typesSource = fs.existsSync(typesFile)
+    ? fs.readFileSync(typesFile, 'utf8')
+    : ''
+  if (indexSource && apiClientSource && typesSource) {
+    const responseResult = cloudResponse.analyzeCloudResponses({
+      apiSource: apiClientSource,
+      indexSource,
+      typesSource
+    })
+    responseResult.problems.forEach(p => errors.push(p))
+    if (responseResult.checked.length === 0) {
+      warnings.push(
+        '未发现可校验的 callApi 返回类型与对象字面量 return，跳过返回字段一致性检查'
+      )
+    }
+  } else {
+    warnings.push('缺少云函数入口或客户端 api/types，跳过返回字段一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
