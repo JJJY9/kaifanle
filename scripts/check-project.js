@@ -1849,6 +1849,42 @@ const typesFile = path.join(
   }
 }
 
+// 8.51 下拉刷新配置与生命周期处理函数一致性：页面 TS 定义了 onPullDownRefresh 但
+//      页面 json 未开启 enablePullDownRefresh（且未从 app.json window 继承）时
+//      下拉手势永远不触发该生命周期；反过来 json 开了 enablePullDownRefresh 但
+//      TS 没定义 onPullDownRefresh 时下拉转圈无人调用 stopPullDownRefresh 收起。
+//      页面 json 显式配置优先于 app.json window 继承值。见 scripts/pull-down-config.js。
+{
+  const pullDownConfig = require('./pull-down-config')
+  const registeredPages = appJson.pages || []
+  const pageSources = {}
+  const pageConfigs = {}
+  for (const page of registeredPages) {
+    if (typeof page !== 'string' || !page) {
+      continue
+    }
+    const tsPath = path.join(ROOT, page + '.ts')
+    if (fs.existsSync(tsPath)) {
+      pageSources[page] = fs.readFileSync(tsPath, 'utf8')
+    }
+    const jsonPath = path.join(ROOT, page + '.json')
+    if (parsedJsonByFile[jsonPath]) {
+      pageConfigs[page] = parsedJsonByFile[jsonPath]
+    }
+  }
+  for (const problem of pullDownConfig.checkPullDownConfig({
+    pages: registeredPages,
+    pageSources,
+    pageConfigs,
+    appWindow: appJson.window || {}
+  })) {
+    errors.push(problem)
+  }
+  if (pullDownConfig.countCheckedPages(registeredPages) === 0) {
+    warnings.push('未发现已注册页面，跳下拉刷新配置一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
