@@ -1906,6 +1906,28 @@ const typesFile = path.join(
   }
 }
 
+// 8.53 WXML 嵌套事件绑定冒泡一致性：冒泡事件（tap / longpress / touchstart /
+//      touchmove / touchend / touchcancel）在子元素触发后会冒泡到所有祖先——
+//      祖先 bindtap / bindlongpress 与内部 bind 同事件重叠时里外两个处理器都会
+//      执行（点内部「收藏」同时触发整卡打开、长按单品同时复制整单）；内层必须用
+//      catch<event> 或内外之间隔 catch 边界；同一元素 bind+catch、重复 bind 一并
+//      报出；capture-bind 属捕获阶段监听不误报。见 scripts/wxml-event-bubble.js。
+{
+  const wxmlEventBubble = require('./wxml-event-bubble')
+  let checkedBindings = 0
+  for (const file of files.filter(f => f.endsWith('.wxml'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const wxmlSource = fs.readFileSync(file, 'utf8')
+    checkedBindings += wxmlEventBubble.countEventBindings(wxmlSource)
+    for (const problem of wxmlEventBubble.findEventBubbleProblems(wxmlSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (checkedBindings === 0) {
+    warnings.push('未发现冒泡事件绑定，跳过嵌套事件冒泡一致性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
