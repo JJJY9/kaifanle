@@ -1994,6 +1994,45 @@ const typesFile = path.join(
   }
 }
 
+// 8.56 WXML 静态字面量布尔属性与条件指令一致性：WXML 里没包 {{ }} 的属性值一律
+//      按字符串传——内置组件布尔属性写 checked="false" 是非空字符串按 true 处理
+//      （想关掉却打开了）；wx:if="false" / wx:if="showList" 恒为真、分支永远渲染；
+//      wx:for="list" 会把字符串逐字符遍历。布尔属性不写值的简写与静态 "true" 放行，
+//      自定义组件标签的属性由 component-props 按声明类型校验、不走布尔属性规则。
+//      见 scripts/wxml-literal-bool.js。
+{
+  const wxmlLiteralBool = require('./wxml-literal-bool')
+  let checkedLiteralBool = 0
+  for (const file of files.filter(f => f.endsWith('.wxml'))) {
+    const jsonPath = file.replace(/\.wxml$/, '.json')
+    let ownComponents = {}
+    if (fs.existsSync(jsonPath)) {
+      try {
+        ownComponents =
+          JSON.parse(fs.readFileSync(jsonPath, 'utf8')).usingComponents || {}
+      } catch (e) {
+        ownComponents = {}
+      }
+    }
+    const declared = Object.assign({}, globalComponents, ownComponents)
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const source = fs.readFileSync(file, 'utf8')
+    checkedLiteralBool += wxmlLiteralBool.countCheckedLiteralBoolAttrs(
+      source,
+      declared
+    )
+    for (const problem of wxmlLiteralBool.checkWxmlLiteralBool(
+      source,
+      declared
+    )) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (checkedLiteralBool === 0) {
+    warnings.push('未发现布尔属性或条件指令绑定，跳过静态字面量布尔检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
