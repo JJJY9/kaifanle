@@ -6,6 +6,7 @@ interface StubOptions {
   failErr?: any
   modalConfirm?: boolean
   modalRes?: any
+  openSettingFail?: any
 }
 
 function stubAlbum(options: StubOptions = {}) {
@@ -35,7 +36,10 @@ function stubAlbum(options: StubOptions = {}) {
       arg.complete && arg.complete()
     },
     openSetting(arg: any) {
-      calls.push({ api: 'openSetting', arg })
+      calls.push({ api: 'openSetting', arg: { hasFail: typeof arg.fail === 'function' } })
+      if (options.openSettingFail !== undefined) {
+        arg.fail && arg.fail(options.openSettingFail)
+      }
     }
   }
   ;(globalThis as any).wx = wxStub
@@ -140,4 +144,19 @@ test('saveImageToAlbum 支持只有 message 字段的错误对象与字符串错
   const calls2 = stubAlbum({ failErr: 'authorize:fail' })
   assert.equal(await saveImageToAlbum('wxfile://poster.png'), false)
   assert.ok(calls2.some(c => c.api === 'showModal'))
+})
+
+test('saveImageToAlbum 打开设置页失败时给出提示且 openSetting 带 fail 回调', async () => {
+  const calls = stubAlbum({
+    failErr: { errMsg: 'saveImageToPhotosAlbum:fail auth deny' },
+    modalConfirm: true,
+    openSettingFail: { errMsg: 'openSetting:fail' }
+  })
+  assert.equal(await saveImageToAlbum('wxfile://poster.png'), false)
+  const setting = calls.find(c => c.api === 'openSetting')
+  assert.ok(setting && setting.arg.hasFail, 'openSetting 必须带 fail 回调')
+  const toast = calls.find(c => c.api === 'showToast')
+  assert.ok(toast, '打开设置页失败应给出手动开启提示')
+  assert.ok(toast!.arg.title.includes('设置'))
+  assert.equal(toast!.arg.icon, 'none')
 })

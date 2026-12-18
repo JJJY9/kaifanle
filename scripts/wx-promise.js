@@ -8,7 +8,7 @@
  * rejection，编译与运行时都不会提醒。历史多轮都修过这类问题
  * （wx.showModal / wx.showActionSheet 取消未捕获拒绝等）。
  *
- * 判定口径（只校验收录在 DIALOG_APIS 里的弹层接口，宁漏不误报）：
+ * 判定口径（只校验收录在 PROMISE_APIS 里的接口，宁漏不误报）：
  * - 选项对象字面量里带 success / fail / complete 之一 → 回调式调用，wx 不返回
  *   Promise，跳过；
  * - 调用在带 catch 的 try 块体内 → 视为已捕获；
@@ -20,9 +20,31 @@
 
 const { maskSource, lineAt, parseObjectProps } = require('./ui-dialog-limits')
 
-// 收录失败未捕获会打断用户流程或事后无反馈的接口：
-// 弹层失败打断确认流程，写剪贴板失败时用户以为已复制。
-const PROMISE_APIS = ['showModal', 'showActionSheet', 'setClipboardData']
+// 收录失败（用户取消 / 授权拒绝 / 网络异常）未捕获会打断用户流程或事后无反馈的接口：
+// - 弹层与剪贴板：失败打断确认流程，写剪贴板失败时用户以为已复制；
+// - 选图 / 选文件 / 选位置 / 存相册 / 拨号 / 授权 / 设置页：用户点取消或拒绝授权时
+//   Promise 会被拒绝，不处理就是未处理的 Promise 拒绝，后续提示也弹不出来；
+// - 云存储文件接口：网络失败或权限不足时拒绝。
+const PROMISE_APIS = [
+  'showModal',
+  'showActionSheet',
+  'setClipboardData',
+  'chooseMedia',
+  'chooseImage',
+  'chooseMessageFile',
+  'chooseLocation',
+  'getLocation',
+  'saveImageToPhotosAlbum',
+  'makePhoneCall',
+  'authorize',
+  'getSetting',
+  'openSetting',
+  'getClipboardData',
+  'openDocument',
+  'cloud.uploadFile',
+  'cloud.downloadFile',
+  'cloud.deleteFile'
+]
 
 const PROMISE_API_SET = new Set(PROMISE_APIS)
 

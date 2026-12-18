@@ -1524,11 +1524,14 @@ const testManifest = require('./test-manifest')
   }
 }
 
-// 8.40 弹层 / 剪贴板 Promise 未捕获拒绝一致性：wx.showModal / wx.showActionSheet /
-//      wx.setClipboardData 不传 success/fail/complete 时返回 Promise，调用既不在带
-//      catch 的 try 块里，也没有 .catch() / 变量 catch / fail 回调 / return 交还
-//      调用方时，失败会成为未处理的 Promise 拒绝（弹层打断确认流程，复制失败时
-//      用户以为已复制）。历史多轮都修过这类问题。见 scripts/wx-promise.js。
+// 8.40 Promise 化接口未捕获拒绝一致性：wx.showModal / wx.showActionSheet /
+//      wx.setClipboardData、用户取消或授权拒绝会拒绝的交互接口（wx.chooseMedia /
+//      wx.chooseImage / wx.saveImageToPhotosAlbum / wx.openSetting / wx.authorize 等）
+//      与 wx.cloud.uploadFile 等云存储文件接口，不传 success/fail/complete 时返回
+//      Promise——调用既不在带 catch 的 try 块里，也没有 .catch() / 变量 catch /
+//      fail 回调 / return 交还调用方时，失败会成为未处理的 Promise 拒绝（弹层打断
+//      确认流程，取消选图/拒绝授权/上传失败同样中断后续提示）。历史多轮都修过
+//      这类问题。见 scripts/wx-promise.js。
 const wxPromise = require('./wx-promise')
 {
   let dialogCallCount = 0
@@ -1541,7 +1544,7 @@ const wxPromise = require('./wx-promise')
     }
   }
   if (dialogCallCount === 0) {
-    warnings.push('未发现 wx.showModal / wx.showActionSheet 调用，跳过弹层 Promise 拒绝检查')
+    warnings.push('未发现 8.40 节收录的 Promise 化接口调用，跳过 Promise 拒绝检查')
   }
 }
 

@@ -42,7 +42,14 @@ export function saveImageToAlbum(
             cancelText: '算了',
             success: (res: any) => {
               if (res && res.confirm) {
-                wx.openSetting({})
+                wx.openSetting({
+                  fail: () => {
+                    wx.showToast({
+                      title: '请在右上角「···」→设置里开启相册',
+                      icon: 'none'
+                    })
+                  }
+                })
               }
             },
             complete: () => resolve(false)

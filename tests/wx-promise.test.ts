@@ -134,6 +134,56 @@ test('写剪贴板未传回调时报错，带 success/fail 回调视为已处理
   assert.ok(wxPromise.PROMISE_APIS.includes('setClipboardData'))
 })
 
+test('用户取消 / 授权 / 云存储接口裸调用同样报错，回调式与 catch 写法放行', () => {
+  const bad = `
+    async function pick() {
+      const res: any = await wx.chooseMedia({ count: 1 })
+      return res
+    }
+    function settings() {
+      wx.openSetting({})
+    }
+    async function upload() {
+      const res: any = await wx.cloud.uploadFile({ cloudPath: 'a.png', filePath: 'x' })
+      return res
+    }
+  `
+  const problems = wxPromise.checkWxPromiseHandling(bad)
+  assert.equal(problems.length, 3)
+  assert.ok(problems[0].includes('await wx.chooseMedia'))
+  assert.ok(problems[1].includes('wx.openSetting'))
+  assert.ok(problems[2].includes('await wx.cloud.uploadFile'))
+  for (const api of [
+    'chooseMedia',
+    'chooseImage',
+    'chooseMessageFile',
+    'saveImageToPhotosAlbum',
+    'makePhoneCall',
+    'authorize',
+    'openSetting',
+    'cloud.uploadFile'
+  ]) {
+    assert.ok(wxPromise.PROMISE_APIS.includes(api), api)
+  }
+  const good = `
+    async function a() {
+      try {
+        const res: any = await wx.chooseMedia({ count: 1 })
+        return res
+      } catch (e) {
+        return null
+      }
+    }
+    function b() {
+      wx.chooseImage({ success: () => {}, fail: () => {} })
+      wx.openSetting({ fail: () => {} })
+      wx.cloud.uploadFile({ cloudPath: 'a.png', filePath: 'x' }).catch(() => {})
+    }
+  `
+  assert.deepEqual(wxPromise.checkWxPromiseHandling(good), [])
+  assert.equal(wxPromise.extractPromiseCalls(good).length, 4)
+})
+
 test('全仓库集成：miniprogram 下弹层 Promise 拒绝都已处理', () => {
   const walk = (dir: string, out: string[] = []): string[] => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
