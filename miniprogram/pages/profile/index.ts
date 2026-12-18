@@ -13,6 +13,14 @@ import { navTo } from '../../utils/nav'
 
 const LAST_SYNC_KEY = 'kfl_last_sync_v1'
 
+function readLastSyncText(): string {
+  try {
+    return formatSyncTime(Number(wx.getStorageSync(LAST_SYNC_KEY) || 0))
+  } catch (e) {
+    return ''
+  }
+}
+
 Page({
   data: {
     user: {
@@ -48,7 +56,7 @@ Page({
       tabBar.setData({ selected: 2 })
     }
     this.setData({
-      lastSyncText: formatSyncTime(Number(wx.getStorageSync(LAST_SYNC_KEY) || 0))
+      lastSyncText: readLastSyncText()
     })
     this.loadMe()
   },

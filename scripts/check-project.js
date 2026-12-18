@@ -1784,6 +1784,29 @@ const pullDownRefresh = require('./pull-down-refresh')
   }
 }
 
+// 8.49 本地存储与序列化解析异常保护：JSON.parse(x)（非法 JSON 抛 SyntaxError）、
+//      decodeURIComponent / decodeURI（畸形 % 转义抛 URIError）与
+//      wx.getStorageSync / wx.setStorageSync / wx.removeStorageSync（存储损坏或
+//      10MB 写满时抛出）必须词法上位于 try { ... } 块内，否则存储被写坏 / query
+//      畸形 / 存储写满时整段页面逻辑直接中断（onShow 里还会让后续加载不再执行）；
+//      JSON.parse 的字符串字面量与 JSON.stringify 深拷贝参数豁免，catch / finally
+//      块不算保护。见 scripts/safe-call-guard.js。
+const safeCallGuard = require('./safe-call-guard')
+{
+  let safeCallCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    safeCallCount += safeCallGuard.countCheckedCalls(tsSource)
+    for (const problem of safeCallGuard.checkSafeCalls(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (safeCallCount === 0) {
+    warnings.push('未发现需要保护的存储 / 解析调用，跳过存储与解析异常保护检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
