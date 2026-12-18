@@ -92,7 +92,7 @@
         <view wx:if="{{recipeOpen}}" class="recipe">
           <view
             wx:for="{{recipeLines}}"
-            wx:key="index"
+            wx:key="*this"
             class="recipe-line"
           >{{item}}</view>
         </view>

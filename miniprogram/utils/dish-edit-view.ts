@@ -55,6 +55,7 @@ export function buildStockLogView(log: any, fallbackIndex = 0): StockLogView {
 }
 
 export interface PriceHistoryView {
+  key: string
   text: string
   timeText: string
 }
@@ -62,13 +63,17 @@ export interface PriceHistoryView {
 // 最近 3 次调价，新到旧；缺 at 时不能退化成「今天」（formatDate 默认取当前时间）
 export function buildPriceHistoryView(list: any): PriceHistoryView[] {
   return asArray(list)
-    .filter(item => item && typeof item === 'object')
+    .map((item, index) => ({ item, index }))
+    .filter(entry => entry.item && typeof entry.item === 'object')
     .slice(-3)
     .reverse()
-    .map(item => {
+    .map(entry => {
+      const item = entry.item
       const from = finiteNumber(item.from)
       const to = finiteNumber(item.to)
       return {
+        // wx:key 只能取 item 的属性名，带源数组下标避免同价记录 key 重复
+        key: `price-${entry.index}`,
         text: `${from !== null ? `¥${from}` : '¥—'} → ${
           to !== null ? `¥${to}` : '¥—'
         }`,

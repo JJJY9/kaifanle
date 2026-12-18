@@ -49,7 +49,7 @@
     <view class="ingredient-list">
       <view
         wx:for="{{ingredientViews}}"
-        wx:key="index"
+        wx:key="key"
         class="ingredient-row {{item.done ? 'done' : ''}}"
         data-index="{{index}}"
         bindtap="onToggleIngredient"
@@ -75,7 +75,7 @@
     <block wx:if="{{stepViews.length}}">
       <view
         wx:for="{{stepViews}}"
-        wx:key="index"
+        wx:key="key"
         class="step-row {{item.done ? 'done' : ''}}"
         data-index="{{index}}"
         bindtap="onToggleStep"

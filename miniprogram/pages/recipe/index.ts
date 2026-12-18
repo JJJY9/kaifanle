@@ -70,9 +70,9 @@ Page({
   data: {
     dish: null as any,
     steps: [] as string[],
-    stepViews: [] as { text: string; done: boolean }[],
+    stepViews: [] as { key: string; text: string; done: boolean }[],
     doneCount: 0,
-    ingredientViews: [] as { text: string; done: boolean }[],
+    ingredientViews: [] as { key: string; text: string; done: boolean }[],
     doneIngredients: 0,
     isAdmin: false,
     favorite: false,
@@ -219,6 +219,7 @@ Page({
       }
       const doneIndices = readDishProgress(STEP_PROGRESS_KEY)[dish.id] || []
       const stepViews = steps.map((text, index) => ({
+        key: `step-${index}`,
         text,
         done: doneIndices.indexOf(index) > -1
       }))
@@ -230,6 +231,7 @@ Page({
       const ingredientDone =
         readDishProgress(INGREDIENT_PROGRESS_KEY)[dish.id] || []
       const ingredientViews = ingredients.map((text: string, index: number) => ({
+        key: `ing-${index}`,
         text,
         done: ingredientDone.indexOf(index) > -1
       }))

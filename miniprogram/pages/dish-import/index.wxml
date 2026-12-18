@@ -24,7 +24,7 @@
 
   <view wx:if="{{parsed.length}}" class="preview card">
     <view class="preview-head">预览 {{parsed.length}} 道</view>
-    <view wx:for="{{parsed}}" wx:key="index" class="preview-row">
+    <view wx:for="{{parsed}}" wx:key="key" class="preview-row">
       <view class="preview-main">
         <text class="preview-name">{{item.name || '（空）'}}</text>
         <text class="preview-meta">¥{{item.price}} · {{item.categoryName}} · {{item.mealsText}} · {{item.stockText}} · {{item.costText}}</text>

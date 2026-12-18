@@ -68,7 +68,7 @@
       <view wx:if="{{marginText}}" class="margin-hint">单份毛利：{{marginText}}</view>
       <view wx:if="{{priceHistory.length}}" class="price-history">
         <view class="price-history-title">最近调价</view>
-        <view wx:for="{{priceHistory}}" wx:key="index" class="price-history-row">
+        <view wx:for="{{priceHistory}}" wx:key="key" class="price-history-row">
           <text>{{item.text}}</text>
           <text class="price-history-time">{{item.timeText}}</text>
         </view>

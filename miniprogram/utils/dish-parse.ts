@@ -1,6 +1,7 @@
 import type { Category, MealId } from '../services/types'
 
 export interface ParsedImportRow {
+  key: string
   name: string
   price: number
   categoryName: string
@@ -106,7 +107,7 @@ export function parseDishImportRows(
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean)
-    .map(line => {
+    .map((line, lineIndex) => {
       const parts = line.split(/[,，\t]/).map(part => part.trim())
       const name = String(parts[0] || '').slice(0, 20)
       const priceRaw = String(parts[1] || '').trim()
@@ -160,6 +161,7 @@ export function parseDishImportRows(
         }
       }
       return {
+        key: `row-${lineIndex}`,
         name,
         price: isFinite(price) ? price : 0,
         categoryName,

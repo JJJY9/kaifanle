@@ -1885,6 +1885,27 @@ const typesFile = path.join(
   }
 }
 
+// 8.52 WXML wx:key 取值有效性：wx:key 只支持 *this 或 item 的唯一属性名——
+//      wx:key="index" 不会引用循环下标变量，而是被当成 item.index（列表项没有
+//      index 字段时所有项 key 都是 undefined，增删重排时节点复用错位）；写成
+//      wx:for-item 变量名、{{ }} 动态表达式、空值或非法属性名同理无效。
+//      缺失 wx:key 仍由 5.5 节校验。见 scripts/wx-key.js。
+{
+  const wxKey = require('./wx-key')
+  let checkedTags = 0
+  for (const file of files.filter(f => f.endsWith('.wxml'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const wxmlSource = fs.readFileSync(file, 'utf8')
+    checkedTags += wxKey.countWxForTags(wxmlSource)
+    for (const problem of wxKey.findKeyProblems(wxmlSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (checkedTags === 0) {
+    warnings.push('未发现 wx:for 标签，跳过 wx:key 取值有效性检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))
