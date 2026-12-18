@@ -137,6 +137,7 @@ Page({
       .syncFromCloud(true)
       .catch(() => false)
       .then(() => this.loadDishes())
+      .catch(() => {})
       .then(() => wx.stopPullDownRefresh())
   },
 

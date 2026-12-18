@@ -92,7 +92,7 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.load({ silent: true }).then(() => wx.stopPullDownRefresh())
+    this.load({ silent: true }).catch(() => {}).then(() => wx.stopPullDownRefresh())
   },
 
   async load(options?: { silent?: boolean }) {

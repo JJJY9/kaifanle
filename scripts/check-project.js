@@ -1761,6 +1761,29 @@ const wxLoadingPairing = require('./wx-loading-pairing')
   }
 }
 
+// 8.48 下拉刷新失败路径停止转圈一致性：8.31 节只校验 onPullDownRefresh 方法体
+//      里「有没有」wx.stopPullDownRefresh；这里校验「加载失败时是否仍执行得到」——
+//      `load().then(() => wx.stopPullDownRefresh())` 在 load 拒绝时 .then 不执行，
+//      转圈不会收起且产生未处理拒绝；.then 回调里的 stop 必须被同链紧邻的 .catch
+//      （不 rethrow）兜底、或 .then 双参 / 紧跟 .catch 也停、或 .finally 包裹；
+//      async 方法里 await 之后（或 try 块里 await 之后）的 stop 必须由 finally /
+//      吞错 catch + 后续 stop 兜底。见 scripts/pull-down-refresh.js。
+const pullDownRefresh = require('./pull-down-refresh')
+{
+  let pullDownHandlerCount = 0
+  for (const file of files.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/')
+    const tsSource = fs.readFileSync(file, 'utf8')
+    pullDownHandlerCount += pullDownRefresh.countPullDownRefreshHandlers(tsSource)
+    for (const problem of pullDownRefresh.checkRefreshStop(tsSource)) {
+      errors.push(`${rel}: ${problem}`)
+    }
+  }
+  if (pullDownHandlerCount === 0) {
+    warnings.push('未发现 onPullDownRefresh 处理函数，跳下拉刷新停止转圈检查')
+  }
+}
+
 if (warnings.length) {
   console.log('提示:')
   warnings.forEach(w => console.log('  - ' + w))

@@ -393,7 +393,7 @@ Page({
 
   onPullDownRefresh() {
     this._forceSpecialDays = true
-    this.guard().then(() => wx.stopPullDownRefresh())
+    this.guard().catch(() => {}).then(() => wx.stopPullDownRefresh())
   },
 
   async load(silent = false) {

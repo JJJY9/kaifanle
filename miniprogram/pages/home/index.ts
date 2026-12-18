@@ -1674,7 +1674,7 @@ Page({
     this.loadPendingReviews()
     this.syncEatenCloud(true)
     favorites.syncFromCloud(true).catch(() => false)
-    this.loadMenu().then(() => wx.stopPullDownRefresh())
+    this.loadMenu().catch(() => {}).then(() => wx.stopPullDownRefresh())
   },
 
   onShareAppMessage() {
